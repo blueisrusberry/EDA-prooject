@@ -1,10 +1,10 @@
 # Warehouse Validation and Reconciliation Report
 
-- **Validation Execution Timestamp:** 2026-11-23 06:19:29 UTC
+- **Validation Execution Timestamp:** 2026-11-23 07:05:44 UTC
 - **Target Dataset:** MTA Subway Hourly Ridership Curated Fact Layer
 - **Total Rows Audited:** 140,000
-- **Reconciled Total Ridership:** 3,842,804
-- **Reconciled Total Transfers:** 271,320 (7.06% of ridership)
+- **Reconciled Total Ridership:** 3,842,962
+- **Reconciled Total Transfers:** 271,328 (7.06% of ridership)
 - **Unique Station Complexes:** 428
 
 ## Automated Constraint and Referential Integrity Audit

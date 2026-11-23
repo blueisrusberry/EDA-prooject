@@ -1,11 +1,11 @@
 # Incremental ETL Loading Execution Report
 
-- **Execution Timestamp:** 2026-11-23 06:22:20 UTC
+- **Execution Timestamp:** 2026-11-23 07:06:09 UTC
 - **Batch Identifier:** `INCREMENTAL_2024_Q4`
 - **Incremental Window:** October 2024 Holdout Partition
 - **Records Ingested:** 20,000
-- **Execution Latency:** 0.480 seconds
-- **Ingestion Throughput:** 41,643 rows/second
+- **Execution Latency:** 0.408 seconds
+- **Ingestion Throughput:** 49,036 rows/second
 
 ## Fact Table Watermark and Growth Audit
 
@@ -18,5 +18,5 @@
 
 - Incremental Ridership Volume: 538,968 passenger entries
 - Incremental Transfers Volume: 42,486 transfers
-- Cumulative Warehouse Ridership: 3,842,804
+- Cumulative Warehouse Ridership: 3,842,962
 - Zero foreign key orphans detected during incremental reconciliation.

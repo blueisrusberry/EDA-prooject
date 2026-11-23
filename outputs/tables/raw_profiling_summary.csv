@@ -1,5 +1,5 @@
 attribute,unique_values,most_frequent_value,frequency,pct_of_total
-borough,5,Brooklyn,49112,35.08
-payment_method,2,metrocard,117709,84.08
+borough,5,Brooklyn,49111,35.08
+payment_method,2,metrocard,117707,84.08
 fare_class_category,12,Metrocard - Full Fare,21987,15.71
 transit_mode,3,subway,139048,99.32

@@ -8,7 +8,7 @@
 - **Authoritative Portal URL:** [data.ny.gov MTA Subway Hourly Ridership](https://data.ny.gov/Transportation/MTA-Subway-Hourly-Ridership-2020-2024/wujg-7c2s/about_data)
 - **SODA API Endpoint:** `https://data.ny.gov/resource/wujg-7c2s.json`
 - **Official Bulk CSV Download:** `https://data.ny.gov/api/views/wujg-7c2s/rows.csv?accessType=DOWNLOAD`
-- **Extraction Execution Timestamp:** 2026-11-23 06:18:46 UTC
+- **Extraction Execution Timestamp:** 2026-11-23 07:05:00 UTC
 - **Extraction Architecture:** Socrata Open Data API (SODA 2.0) with chunked pagination, exponential backoff, checkpointing, and Parquet caching
 
 ## 2. Ingestion Scope & Operational Parameters
@@ -18,8 +18,8 @@
 - **Total Records Ingested:** 140,000
 - **Unique Station Complexes Identified:** 428
 - **Boroughs Represented:** Manhattan, Brooklyn, Bronx, Queens, Staten Island
-- **Pipeline Execution Time:** 110.23 seconds
-- **Throughput Rate:** 1,270 rows/second
+- **Pipeline Execution Time:** 103.52 seconds
+- **Throughput Rate:** 1,352 rows/second
 
 ## 3. Schema Verification & Column Metadata
 

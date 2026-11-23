@@ -21,7 +21,7 @@ The NYC Transit Intelligence Data Warehouse supports full multi-dimensional anal
 1  2021             1        516785.0         38494.0                 25.84            -47.63
 2  2022             1        571311.0         43570.0                 28.57             10.55
 3  2023             1        675764.0         50630.0                 33.79             18.28
-4  2024             2       1092123.0         83288.0                 27.30             61.61
+4  2024             2       1092281.0         83296.0                 27.31             61.64
 ```
 
 **Interpretation:** Captures the multi-year COVID recovery trajectory. In 2020, ridership plummeted to historic lows during early lockdown. From 2021 through 2024, steady year-over-year recovery is evident as office return-to-work and tourism rebounded.
@@ -67,9 +67,9 @@ The NYC Transit Intelligence Data Warehouse supports full multi-dimensional anal
 ```sql
      BoroughName  StationCount  TotalBoroughRidership  BoroughSharePct  RidershipPerStation
 0      Manhattan           123              1239804.0            32.26             10079.71
-1       Brooklyn           156              1102089.0            28.68              7064.67
-2         Queens            79               931015.0            24.23             11785.00
-3          Bronx            68               558547.0            14.53              8213.93
+1       Brooklyn           156              1101987.0            28.68              7064.02
+2         Queens            79               931217.0            24.23             11787.56
+3          Bronx            68               558605.0            14.54              8214.78
 4  Staten Island             2                11349.0             0.30              5674.50
 ```
 
@@ -87,8 +87,8 @@ The NYC Transit Intelligence Data Warehouse supports full multi-dimensional anal
 5      5      Overnight           0              387972.0           10.10         4
 6      6  Early Morning           0              841453.0           21.90         2
 7      7   Morning Peak           1             1419520.0           36.94         1
-8      8   Morning Peak           1              582115.0           15.15         3
-9      9   Morning Peak           1              173891.0            4.53         5
+8      8   Morning Peak           1              582273.0           15.15         3
+9      9   Morning Peak           1              173891.0            4.52         5
 10    10         Midday           0               46089.0            1.20         9
 ```
 
@@ -98,8 +98,8 @@ The NYC Transit Intelligence Data Warehouse supports full multi-dimensional anal
 
 ```sql
   DayCategory  DistinctDays  TotalRidership  AvgDailyRidership  TransferRatePct
-0     Weekday             6       3459402.0           576567.0             7.52
-1     Weekend             1        383402.0           383402.0             2.94
+0     Weekday             6       3459560.0          576593.33             7.52
+1     Weekend             1        383402.0          383402.00             2.94
 ```
 
 **Interpretation:** Weekday daily volumes exceed weekend daily volumes substantially, reflecting non-discretionary office and educational commuting. Weekend ridership is more evenly distributed across midday hours.
@@ -108,7 +108,7 @@ The NYC Transit Intelligence Data Warehouse supports full multi-dimensional anal
 
 ```sql
    Month  MonthName  Season  TotalRidership  AvgPerEvent
-0      3      March  Spring        936557.0        23.41
+0      3      March  Spring        936715.0        23.42
 1      5        May  Spring        675764.0        33.79
 2      6       June  Summer        516785.0        25.84
 3      9  September    Fall        571311.0        28.57
@@ -125,7 +125,7 @@ The NYC Transit Intelligence Data Warehouse supports full multi-dimensional anal
 1  2021        76200.0            440585.0         14.75              85.25
 2  2022       171414.0            399897.0         30.00              70.00
 3  2023       219179.0            456585.0         32.43              67.57
-4  2024       503788.0            588335.0         46.13              53.87
+4  2024       504089.0            588192.0         46.15              53.85
 ```
 
 **Interpretation:** A historic technological shift: In 2020, MetroCard held virtually the entire fare share. By 2024, OMNY contactless adoption has surged past 50-60%, confirming rapid public adoption of tap-to-pay infrastructure.
@@ -135,11 +135,11 @@ The NYC Transit Intelligence Data Warehouse supports full multi-dimensional anal
 ```sql
                    FareClassCategory  CategoryRidership  FareSharePct  TransferPct
 0              Metrocard - Full Fare          1133114.0         29.49        12.12
-1                   OMNY - Full Fare           941388.0         24.50         7.85
-2        Metrocard - Unlimited 7-Day           533546.0         13.88         0.00
+1                   OMNY - Full Fare           941689.0         24.50         7.85
+2        Metrocard - Unlimited 7-Day           533505.0         13.88         0.00
 3       Metrocard - Unlimited 30-Day           522150.0         13.59         0.00
 4                  Metrocard - Other           231026.0          6.01         3.39
-5               Metrocard - Students           172874.0          4.50         9.04
+5               Metrocard - Students           172772.0          4.50         9.04
 6              Metrocard - Fair Fare           124427.0          3.24         8.04
 7   Metrocard - Seniors & Disability           112543.0          2.93        18.13
 8                    OMNY - Students            67051.0          1.74         8.40

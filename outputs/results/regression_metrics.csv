@@ -1,5 +1,5 @@
 Model,MAE,RMSE,R2_Score
-Naive Seasonal Baseline (24h Lag),23516.27,35171.99,-1.1473
-Ridge Linear Regression,10514.47,15479.58,0.5841
-Random Forest Regressor,6914.1,12551.54,0.7265
-Gradient Boosting Regressor,5485.12,9844.74,0.8318
+Naive Seasonal Baseline (24h Lag),23509.53,35171.42,-1.1476
+Ridge Linear Regression,10513.0,15477.35,0.5841
+Random Forest Regressor,6922.83,12581.56,0.7252
+Gradient Boosting Regressor,5482.49,9838.01,0.832
