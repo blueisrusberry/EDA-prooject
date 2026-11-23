@@ -4,7 +4,8 @@
 **Project Title:** Public Transit & Subway Ridership Analytics  
 **Subtitle:** MTA Subway Hourly Ridership Data Warehouse and Passenger-Demand Analytics (2020–2024)  
 **Domain:** Public Transportation, Urban Mobility, Passenger Demand Analytics  
-**Author:** Senior Data Engineering & Analytics Architecture Team  
+**Project Team / Authors:** Soham Chaudhary (PRN: `202401040320`), Ritesh Patil (PRN: `202401040314`)  
+**Project Mentor:** Mrs. Shubhangi Kale  
 **Dataset:** Metropolitan Transportation Authority (MTA) / New York State Open Data Portal (`wujg-7c2s`)  
 
 ---

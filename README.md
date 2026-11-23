@@ -10,6 +10,8 @@
 **Subtitle:** MTA Subway Hourly Ridership Data Warehouse and Passenger-Demand Analytics (2020–2024)  
 **Domain:** Public Transportation, Urban Mobility, Passenger Demand Analytics  
 **Data Source:** State of New York / Metropolitan Transportation Authority (MTA SODA 2.0 API: `wujg-7c2s`)  
+**Project Team / Authors:** Soham Chaudhary (PRN: `202401040320`), Ritesh Patil (PRN: `202401040314`)  
+**Project Mentor:** Mrs. Shubhangi Kale  
 
 ---
 

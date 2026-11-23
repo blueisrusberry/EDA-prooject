@@ -36,7 +36,7 @@ def generate_docx():
     run_sub.font.size = Pt(13)
     run_sub.font.color.rgb = RGBColor(0, 119, 182)
 
-    run_meta = p_title.add_run("Comprehensive Academic and Engineering Technical Report\nAuthor: Senior Data Engineering & Analytics Architecture Team\n")
+    run_meta = p_title.add_run("Comprehensive Academic and Engineering Technical Report\nProject Team: Soham Chaudhary (PRN: 202401040320) & Ritesh Patil (PRN: 202401040314)\nProject Mentor: Mrs. Shubhangi Kale\n")
     run_meta.font.size = Pt(10)
     run_meta.font.italic = True
     run_meta.font.color.rgb = RGBColor(100, 116, 139)

@@ -60,6 +60,27 @@ CUSTOM_CSS = """
         margin-top: 6px;
         margin-bottom: 0;
     }
+    .credit-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 12px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        margin-right: 8px;
+        margin-top: 10px;
+    }
+    .credit-tag-blue {
+        background-color: rgba(0, 180, 216, 0.15);
+        border: 1px solid #00b4d8;
+        color: #90e0ef;
+    }
+    .credit-tag-orange {
+        background-color: rgba(247, 127, 0, 0.15);
+        border: 1px solid #f77f00;
+        color: #fcbf49;
+    }
 
     /* KPI Cards */
     .kpi-container {
@@ -75,6 +96,8 @@ CUSTOM_CSS = """
         padding: 16px 20px;
         box-shadow: 0 2px 10px rgba(0,0,0,0.2);
         transition: transform 0.2s ease, border-color 0.2s ease;
+        min-width: 0;
+        overflow: hidden;
     }
     .kpi-card:hover {
         transform: translateY(-2px);
@@ -245,19 +268,96 @@ with st.sidebar:
     ]
     selected_page = st.radio("Analytics Navigation", pages, index=0)
     st.markdown("---")
-    st.markdown("<div style='font-size:11px; color:#64748b;'>Data Source: MTA NY Open Data Portal<br>Temporal Span: 2020–2024<br>Grain: Hourly Turnstile Entries</div>", unsafe_allow_html=True)
 
-# Helper function to plot styled Plotly figures
-def apply_theme(fig, height=400):
-    fig.update_layout(
+    # Academic Project Team & Mentor Attribution Card
+    st.markdown("""
+    <div style="background: linear-gradient(135deg, #101c36 0%, #172a4d 100%); border: 1px solid #1f365d; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; box-shadow: 0 4px 14px rgba(0,0,0,0.3);">
+        <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; color: #00b4d8; font-weight: 700; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
+            <span>🎓</span> PROJECT CREDITS
+        </div>
+        <div style="margin-bottom: 8px;">
+            <div style="color: #ffffff; font-weight: 600; font-size: 13px;">Soham Chaudhary</div>
+            <div style="color: #94a3b8; font-size: 11px;">PRN: 202401040320</div>
+        </div>
+        <div style="margin-bottom: 10px;">
+            <div style="color: #ffffff; font-weight: 600; font-size: 13px;">Ritesh Patil</div>
+            <div style="color: #94a3b8; font-size: 11px;">PRN: 202401040314</div>
+        </div>
+        <div style="border-top: 1px solid #20355c; padding-top: 8px;">
+            <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.8px; color: #f77f00; font-weight: 700; margin-bottom: 2px;">
+                PROJECT MENTOR
+            </div>
+            <div style="color: #ffffff; font-weight: 600; font-size: 12px;">
+                Mrs. Shubhangi Kale
+            </div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+    
+    st.markdown("<div style='font-size:11px; color:#64748b; line-height:1.5;'>Data Source: MTA NY Open Data Portal<br>Temporal Span: 2020–2024<br>Grain: Hourly Turnstile Entries</div>", unsafe_allow_html=True)
+
+# Helper function to plot styled Plotly figures with guaranteed non-overlapping layout
+def apply_theme(fig, height=400, legend_pos="bottom"):
+    """
+    Applies consistent Dark Navy theme to Plotly charts.
+    legend_pos: 'bottom' (centered below chart), 'right', 'top', or None (no legend)
+    """
+    layout_update = dict(
         template="plotly_dark",
         paper_bgcolor="#14223d",
         plot_bgcolor="#14223d",
-        font=dict(color="#cbd5e1", size=11),
-        margin=dict(l=40, r=40, t=50, b=40),
-        height=height,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+        font=dict(color="#cbd5e1", size=11, family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto"),
+        title=dict(
+            font=dict(size=14, color="#ffffff"),
+            x=0.02,
+            xanchor="left",
+            y=0.96,
+            yanchor="top"
+        ),
+        height=height
     )
+
+    if legend_pos == "bottom":
+        layout_update["margin"] = dict(l=40, r=30, t=55, b=65)
+        layout_update["showlegend"] = True
+        layout_update["legend"] = dict(
+            orientation="h",
+            yanchor="top",
+            y=-0.14,
+            xanchor="center",
+            x=0.5,
+            font=dict(size=10, color="#cbd5e1"),
+            title=None
+        )
+    elif legend_pos == "right":
+        layout_update["margin"] = dict(l=40, r=40, t=55, b=40)
+        layout_update["showlegend"] = True
+        layout_update["legend"] = dict(
+            orientation="v",
+            yanchor="middle",
+            y=0.5,
+            xanchor="left",
+            x=1.02,
+            font=dict(size=11, color="#cbd5e1"),
+            title=None
+        )
+    elif legend_pos == "top":
+        layout_update["margin"] = dict(l=40, r=40, t=75, b=40)
+        layout_update["showlegend"] = True
+        layout_update["legend"] = dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.05,
+            xanchor="right",
+            x=1,
+            font=dict(size=10, color="#cbd5e1"),
+            title=None
+        )
+    elif legend_pos is None or legend_pos == "none":
+        layout_update["margin"] = dict(l=40, r=30, t=55, b=40)
+        layout_update["showlegend"] = False
+
+    fig.update_layout(**layout_update)
     return fig
 
 # =============================================================================
@@ -268,6 +368,10 @@ if selected_page == "1. Transit Overview":
     <div class="main-header">
         <h1>🚇 NYC Transit Intelligence: System-Wide Overview</h1>
         <p>Macro Operational Key Performance Indicators & Long-Term Subway Ridership Trajectory (2020–2024)</p>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px;">
+            <span class="credit-tag credit-tag-blue">👨‍🎓 <b>Students:</b> Soham Chaudhary (202401040320) &amp; Ritesh Patil (202401040314)</span>
+            <span class="credit-tag credit-tag-orange">👩‍🏫 <b>Project Mentor:</b> Mrs. Shubhangi Kale</span>
+        </div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -280,58 +384,44 @@ if selected_page == "1. Transit Overview":
     top_payment = df_master.groupby("payment_method")["ridership"].sum().idxmax()
     transfer_pct = (tot_transfers / max(tot_ridership, 1)) * 100
 
-    col1, col2, col3, col4, col5, col6 = st.columns(6)
-    with col1:
-        st.markdown(f"""
+    # Responsive KPI Container
+    st.markdown(f"""
+    <div class="kpi-container">
         <div class="kpi-card">
             <div class="kpi-label">Total Ridership</div>
             <div class="kpi-value">{tot_ridership:,.0f}</div>
             <div class="kpi-subtext">Cumulative Passenger Entries</div>
         </div>
-        """, unsafe_allow_html=True)
-    with col2:
-        st.markdown(f"""
         <div class="kpi-card">
             <div class="kpi-label">Transfers Rate</div>
             <div class="kpi-value">{transfer_pct:.1f}%</div>
             <div class="kpi-subtext">{tot_transfers:,.0f} Transfer Entries</div>
         </div>
-        """, unsafe_allow_html=True)
-    with col3:
-        st.markdown(f"""
         <div class="kpi-card">
             <div class="kpi-label">Station Complexes</div>
             <div class="kpi-value">{station_count}</div>
             <div class="kpi-subtext">Active Subway Complexes</div>
         </div>
-        """, unsafe_allow_html=True)
-    with col4:
-        st.markdown(f"""
         <div class="kpi-card">
             <div class="kpi-label">Busiest Borough</div>
-            <div class="kpi-value" style="font-size:20px;">{busiest_borough}</div>
+            <div class="kpi-value" style="font-size:22px;">{busiest_borough}</div>
             <div class="kpi-subtext">Highest Passenger Demand</div>
         </div>
-        """, unsafe_allow_html=True)
-    with col5:
-        st.markdown(f"""
         <div class="kpi-card">
             <div class="kpi-label">Peak Demand Hour</div>
             <div class="kpi-value">{busiest_hour:02d}:00</div>
             <div class="kpi-subtext"><span class="kpi-badge-orange">Evening Rush Apex</span></div>
         </div>
-        """, unsafe_allow_html=True)
-    with col6:
-        st.markdown(f"""
         <div class="kpi-card">
             <div class="kpi-label">Primary Fare Media</div>
-            <div class="kpi-value" style="font-size:20px;">{top_payment}</div>
+            <div class="kpi-value" style="font-size:22px;">{top_payment}</div>
             <div class="kpi-subtext">Most Used Payment Method</div>
         </div>
-        """, unsafe_allow_html=True)
+    </div>
+    """, unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
-    c1, c2 = st.columns([7, 5])
+    c1, c2 = st.columns([6, 6])
     
     with c1:
         # Annual trend
@@ -342,10 +432,10 @@ if selected_page == "1. Transit Overview":
             color="ridership", color_continuous_scale="Viridis",
             labels={"year": "Year", "ridership": "Total Passenger Entries"}
         )
-        st.plotly_chart(apply_theme(fig_trend, height=360), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_trend, height=380, legend_pos=None), use_container_width=True)
 
     with c2:
-        # Borough distribution
+        # Borough distribution (non-overlapping donut chart with centered bottom legend)
         borough_df = df_master.groupby("borough")["ridership"].sum().reset_index()
         fig_borough = px.pie(
             borough_df, names="borough", values="ridership",
@@ -353,7 +443,12 @@ if selected_page == "1. Transit Overview":
             color_discrete_sequence=["#00b4d8", "#0077b6", "#2a9d8f", "#e76f51", "#90e0ef"],
             hole=0.45
         )
-        st.plotly_chart(apply_theme(fig_borough, height=360), use_container_width=True)
+        fig_borough.update_traces(
+            textposition='inside',
+            textinfo='percent',
+            hovertemplate='<b>%{label}</b><br>Ridership: %{value:,.0f}<br>Share: %{percent}<extra></extra>'
+        )
+        st.plotly_chart(apply_theme(fig_borough, height=380, legend_pos="bottom"), use_container_width=True)
 
     c3, c4 = st.columns([6, 6])
     with c3:
@@ -365,7 +460,7 @@ if selected_page == "1. Transit Overview":
             color="borough", title="Top 10 Busiest Station Complexes (Overall Volume)",
             labels={"station_complex": "Station Complex", "ridership": "Total Entries"}
         )
-        st.plotly_chart(apply_theme(fig_top, height=380), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_top, height=400, legend_pos="bottom"), use_container_width=True)
 
     with c4:
         # Weekday vs Weekend Comparison
@@ -377,7 +472,7 @@ if selected_page == "1. Transit Overview":
             title="Weekday vs Weekend Ridership Comparison",
             labels={"DayType": "Day Category", "ridership": "Total Passenger Entries"}
         )
-        st.plotly_chart(apply_theme(fig_w, height=380), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_w, height=400, legend_pos="bottom"), use_container_width=True)
 
 # =============================================================================
 # PAGE 2: PASSENGER DEMAND
@@ -401,7 +496,7 @@ elif selected_page == "2. Passenger Demand":
             color_discrete_map={"Weekday": "#00b4d8", "Weekend": "#f77f00"},
             labels={"hour": "Hour of Day (00:00 to 23:00)", "ridership": "Passenger Entries"}
         )
-        st.plotly_chart(apply_theme(fig_hourly), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_hourly, height=400, legend_pos="bottom"), use_container_width=True)
 
     with col2:
         # Morning vs Evening Peak Comparison
@@ -412,7 +507,7 @@ elif selected_page == "2. Passenger Demand":
             color_discrete_sequence=px.colors.sequential.Teal,
             labels={"time_period": "Operational Time Period", "ridership": "Total Entries"}
         )
-        st.plotly_chart(apply_theme(fig_period), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_period, height=400, legend_pos=None), use_container_width=True)
 
     # Hourly Heatmap (Day of Week x Hour)
     st.markdown("### 🗓️ System-Wide Commuting Heatmap (Day of Week vs Hour)")
@@ -426,7 +521,7 @@ elif selected_page == "2. Passenger Demand":
         labels=dict(x="Hour of Day", y="Day of Week", color="Passenger Volume"),
         title="Hourly Congestion Heatmap Across Days of the Week"
     )
-    st.plotly_chart(apply_theme(fig_heat, height=360), use_container_width=True)
+    st.plotly_chart(apply_theme(fig_heat, height=380, legend_pos=None), use_container_width=True)
 
 # =============================================================================
 # PAGE 3: STATION INTELLIGENCE
@@ -474,7 +569,7 @@ elif selected_page == "3. Station Intelligence":
             title="NYC Subway Station Network Coordinates & Demand Density",
             color_discrete_sequence=["#00b4d8", "#0077b6", "#2a9d8f", "#e76f51"]
         )
-        st.plotly_chart(apply_theme(fig_map, height=450), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_map, height=480, legend_pos="bottom"), use_container_width=True)
 
     with col_profile:
         # Station hourly profile
@@ -485,18 +580,18 @@ elif selected_page == "3. Station Intelligence":
             color="ridership", color_continuous_scale="Teal",
             labels={"hour": "Hour of Day", "ridership": "Entries"}
         )
-        st.plotly_chart(apply_theme(fig_st_h, height=450), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_st_h, height=480, legend_pos=None), use_container_width=True)
 
     # Top & Bottom 10 Comparison
     tb1, tb2 = st.columns(2)
     with tb1:
         top10 = df_master.groupby("station_complex")["ridership"].sum().nlargest(10).reset_index()
         fig_top10 = px.bar(top10, x="ridership", y="station_complex", orientation="h", title="Top 10 Busiest Station Complexes", color_discrete_sequence=["#00a896"])
-        st.plotly_chart(apply_theme(fig_top10, height=350), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_top10, height=360, legend_pos=None), use_container_width=True)
     with tb2:
         bot10 = df_master.groupby("station_complex")["ridership"].sum().nsmallest(10).reset_index()
         fig_bot10 = px.bar(bot10, x="ridership", y="station_complex", orientation="h", title="Bottom 10 Lowest Volume Station Complexes", color_discrete_sequence=["#e63946"])
-        st.plotly_chart(apply_theme(fig_bot10, height=350), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_bot10, height=360, legend_pos=None), use_container_width=True)
 
 # =============================================================================
 # PAGE 4: BOROUGH ANALYTICS
@@ -524,7 +619,7 @@ elif selected_page == "4. Borough Analytics":
             title="Total Subway Ridership Volume by NYC Borough",
             labels={"borough": "Borough", "ridership": "Passenger Entries"}
         )
-        st.plotly_chart(apply_theme(fig_b_bar), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_b_bar, height=400, legend_pos=None), use_container_width=True)
 
     with col2:
         fig_b_dens = px.bar(
@@ -532,7 +627,7 @@ elif selected_page == "4. Borough Analytics":
             title="Average Demand Intensity per Station Complex",
             labels={"borough": "Borough", "RidershipPerStation": "Entries / Station"}
         )
-        st.plotly_chart(apply_theme(fig_b_dens), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_b_dens, height=400, legend_pos=None), use_container_width=True)
 
     # Borough Hourly Demand
     b_hourly = df_master.groupby(["hour", "borough"])["ridership"].sum().reset_index()
@@ -541,7 +636,7 @@ elif selected_page == "4. Borough Analytics":
         title="Diurnal Hourly Demand Profiles Across Boroughs",
         markers=True, labels={"hour": "Hour of Day", "ridership": "Entries"}
     )
-    st.plotly_chart(apply_theme(fig_bh, height=420), use_container_width=True)
+    st.plotly_chart(apply_theme(fig_bh, height=440, legend_pos="bottom"), use_container_width=True)
 
 # =============================================================================
 # PAGE 5: FARE AND PAYMENT ANALYTICS
@@ -564,7 +659,7 @@ elif selected_page == "5. Fare & Payment Analytics":
             color_discrete_map={"OMNY": "#00b4d8", "MetroCard": "#e63946"},
             labels={"year": "Year", "ridership": "Passenger Entries"}
         )
-        st.plotly_chart(apply_theme(fig_pay), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_pay, height=400, legend_pos="bottom"), use_container_width=True)
 
     with col2:
         # Percentage Share Evolution
@@ -578,7 +673,7 @@ elif selected_page == "5. Fare & Payment Analytics":
             color_discrete_map={"OMNY": "#00b4d8", "MetroCard": "#e63946"},
             labels={"year": "Year", "SharePct": "Market Share (%)"}
         )
-        st.plotly_chart(apply_theme(fig_share), use_container_width=True)
+        st.plotly_chart(apply_theme(fig_share, height=400, legend_pos="bottom"), use_container_width=True)
 
     # Fare Category Breakdown
     st.markdown("### 🎫 Fare Classification Category Volumes")
@@ -589,7 +684,7 @@ elif selected_page == "5. Fare & Payment Analytics":
         title="Subway Entries by Fare Class Category",
         labels={"fare_class_category": "Fare Category", "ridership": "Passenger Entries"}
     )
-    st.plotly_chart(apply_theme(fig_fare, height=450), use_container_width=True)
+    st.plotly_chart(apply_theme(fig_fare, height=480, legend_pos=None), use_container_width=True)
 
 # =============================================================================
 # PAGE 6: DEMAND FORECASTING
@@ -685,3 +780,18 @@ elif selected_page == "7. Data Explorer":
         file_name="mta_subway_filtered_extract.csv",
         mime="text/csv"
     )
+
+# =============================================================================
+# GLOBAL FOOTER & ACADEMIC ATTRIBUTION
+# =============================================================================
+st.markdown("""
+<div style="margin-top: 50px; padding-top: 20px; border-top: 1px solid #1f365d; text-align: center; color: #8da4c4; font-size: 12px; line-height: 1.6;">
+    <div style="font-weight: 600; color: #cbd5e1; margin-bottom: 4px;">
+        🚇 NYC Transit Intelligence: MTA Subway Hourly Ridership Data Warehouse &amp; Analytics (2020–2024)
+    </div>
+    <div>
+        <b>Project Team:</b> Soham Chaudhary (PRN: 202401040320) &amp; Ritesh Patil (PRN: 202401040314) &nbsp;|&nbsp; 
+        <b>Project Mentor:</b> Mrs. Shubhangi Kale
+    </div>
+</div>
+""", unsafe_allow_html=True)
