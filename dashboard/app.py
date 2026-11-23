@@ -133,29 +133,41 @@ st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 # =============================================================================
 # DATA ACCESS & CACHING LAYER
 # =============================================================================
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FIGURES_DIR = os.path.join(BASE_DIR, "outputs", "figures")
+
 @st.cache_data(ttl=3600)
 def load_transit_data():
-    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base_dir = BASE_DIR
     export_dir = os.path.join(base_dir, "outputs", "powerbi_exports")
     curated_parquet = os.path.join(base_dir, "data", "curated", "mta_ridership_curated.parquet")
-    
-    # Check for exported warehouse tables
+    curated_csv = os.path.join(base_dir, "data", "curated", "mta_ridership_curated.csv")
     fact_hourly_path = os.path.join(export_dir, "fact_hourly_ridership.csv")
-    dim_station_path = os.path.join(export_dir, "dim_station.csv")
-    dim_date_path = os.path.join(export_dir, "dim_date.csv")
-    dim_time_path = os.path.join(export_dir, "dim_time.csv")
-    dim_borough_path = os.path.join(export_dir, "dim_borough.csv")
-    dim_payment_path = os.path.join(export_dir, "dim_payment_method.csv")
-    dim_fare_path = os.path.join(export_dir, "dim_fare_category.csv")
 
-    if os.path.exists(fact_hourly_path):
+    # 1. Prefer curated parquet if available (pre-denormalized, high-speed, zero join overhead)
+    if os.path.exists(curated_parquet):
+        return pd.read_parquet(curated_parquet)
+    elif os.path.exists(curated_csv):
+        return pd.read_csv(curated_csv, low_memory=False)
+
+    # 2. Seamless fallback: reconstruct from exported star schema tables with conflict-free joins
+    elif os.path.exists(fact_hourly_path):
         fact_hourly = pd.read_csv(fact_hourly_path)
-        dim_station = pd.read_csv(dim_station_path)
-        dim_date = pd.read_csv(dim_date_path)
-        dim_time = pd.read_csv(dim_time_path)
-        dim_borough = pd.read_csv(dim_borough_path)
-        dim_payment = pd.read_csv(dim_payment_path)
-        dim_fare = pd.read_csv(dim_fare_path)
+        dim_station = pd.read_csv(os.path.join(export_dir, "dim_station.csv"))
+        dim_date = pd.read_csv(os.path.join(export_dir, "dim_date.csv"))
+        dim_time = pd.read_csv(os.path.join(export_dir, "dim_time.csv"))
+        dim_borough = pd.read_csv(os.path.join(export_dir, "dim_borough.csv"))
+        dim_payment = pd.read_csv(os.path.join(export_dir, "dim_payment_method.csv"))
+        dim_fare = pd.read_csv(os.path.join(export_dir, "dim_fare_category.csv"))
+
+        # Drop audit columns and duplicate keys across tables before merging
+        dim_date = dim_date.drop(columns=["batch_id", "load_timestamp"], errors="ignore")
+        dim_time = dim_time.drop(columns=["batch_id", "load_timestamp"], errors="ignore")
+        dim_station = dim_station.drop(columns=["batch_id", "load_timestamp", "StationComplexID"], errors="ignore")
+        dim_borough = dim_borough.drop(columns=["batch_id", "load_timestamp"], errors="ignore")
+        dim_payment = dim_payment.drop(columns=["batch_id", "load_timestamp"], errors="ignore")
+        dim_fare = dim_fare.drop(columns=["batch_id", "load_timestamp"], errors="ignore")
+        fact_hourly = fact_hourly.drop(columns=["batch_id", "load_timestamp"], errors="ignore")
 
         # Build denormalized analytical view for fast filtering
         merged = fact_hourly.merge(dim_date, on="DateKey", how="left")
@@ -164,17 +176,16 @@ def load_transit_data():
         merged = merged.merge(dim_borough, on="BoroughKey", how="left")
         merged = merged.merge(dim_payment, on="PaymentMethodKey", how="left")
         merged = merged.merge(dim_fare, on="FareCategoryKey", how="left")
+
+        if "transit_timestamp" not in merged.columns and "FullDate" in merged.columns and "Hour" in merged.columns:
+            merged["transit_timestamp"] = merged["FullDate"].astype(str) + " " + merged["Hour"].astype(str).str.zfill(2) + ":00:00"
         return merged
-    elif os.path.exists(curated_parquet):
-        return pd.read_parquet(curated_parquet)
     else:
-        # Fallback to curated CSV
-        csv_path = os.path.join(base_dir, "data", "curated", "mta_ridership_curated.csv")
-        return pd.read_csv(csv_path)
+        raise FileNotFoundError("No transit warehouse data found. Run ETL pipeline first.")
 
 @st.cache_data(ttl=3600)
 def load_ml_metrics():
-    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base_dir = BASE_DIR
     reg_path = os.path.join(base_dir, "outputs", "results", "regression_metrics.csv")
     clust_path = os.path.join(base_dir, "outputs", "results", "clustering_metrics.csv")
     assoc_path = os.path.join(base_dir, "outputs", "tables", "association_rules_table.csv")
@@ -187,7 +198,7 @@ def load_ml_metrics():
 df_master = load_transit_data()
 reg_metrics, cluster_data, assoc_rules = load_ml_metrics()
 
-# Normalize common column names
+# Bidirectional normalization of common column names
 col_mapping = {
     "Ridership": "ridership",
     "Transfers": "transfers",
@@ -209,9 +220,11 @@ col_mapping = {
     "Latitude": "latitude",
     "Longitude": "longitude"
 }
-for old_c, new_c in col_mapping.items():
-    if old_c in df_master.columns and new_c not in df_master.columns:
-        df_master[new_c] = df_master[old_c]
+for c1, c2 in list(col_mapping.items()):
+    if c1 in df_master.columns and c2 not in df_master.columns:
+        df_master[c2] = df_master[c1]
+    elif c2 in df_master.columns and c1 not in df_master.columns:
+        df_master[c1] = df_master[c2]
 
 # =============================================================================
 # SIDEBAR NAVIGATION & GLOBAL FILTERS
@@ -598,14 +611,26 @@ elif selected_page == "6. Demand Forecasting":
     col1, col2 = st.columns(2)
     with col1:
         st.markdown("### 🔬 Actual vs Forecast Comparison")
-        st.image("outputs/figures/fig10_regression_predictions_vs_actual.png", caption="Gradient Boosting & Random Forest Demand Forecasts", use_container_width=True)
+        img_path1 = os.path.join(FIGURES_DIR, "fig10_regression_predictions_vs_actual.png")
+        if os.path.exists(img_path1):
+            st.image(img_path1, caption="Gradient Boosting & Random Forest Demand Forecasts", use_container_width=True)
+        else:
+            st.info("Run `python etl/run_ml_models.py` to generate forecast evaluation plots.")
     with col2:
         st.markdown("### 🎯 Top Predictive Features")
-        st.image("outputs/figures/fig13_feature_importance.png", caption="Gini Feature Importance for Passenger Demand Forecast", use_container_width=True)
+        img_path2 = os.path.join(FIGURES_DIR, "fig13_feature_importance.png")
+        if os.path.exists(img_path2):
+            st.image(img_path2, caption="Gini Feature Importance for Passenger Demand Forecast", use_container_width=True)
+        else:
+            st.info("Run `python etl/run_ml_models.py` to generate feature importance plots.")
 
     st.markdown("---")
     st.markdown("### 🧩 Station Complex Clusters (K-Means Segmentation)")
-    st.image("outputs/figures/fig12_station_clusters.png", caption="K-Means Clustering of 428 Subway Station Complexes", use_container_width=True)
+    img_path3 = os.path.join(FIGURES_DIR, "fig12_station_clusters.png")
+    if os.path.exists(img_path3):
+        st.image(img_path3, caption="K-Means Clustering of 428 Subway Station Complexes", use_container_width=True)
+    else:
+        st.info("Run `python etl/run_ml_models.py` to generate station cluster plots.")
 
 # =============================================================================
 # PAGE 7: DATA EXPLORER
