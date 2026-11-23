@@ -1,0 +1,14 @@
+FareCategoryKey,FareClassCategory,batch_id
+-1,Unknown,SYSTEM_INIT
+0,Metrocard - Fair Fare,INITIAL_LOAD
+1,Metrocard - Full Fare,INITIAL_LOAD
+2,Metrocard - Other,INITIAL_LOAD
+3,Metrocard - Seniors & Disability,INITIAL_LOAD
+4,Metrocard - Students,INITIAL_LOAD
+5,Metrocard - Unlimited 30-Day,INITIAL_LOAD
+6,Metrocard - Unlimited 7-Day,INITIAL_LOAD
+7,OMNY - Fair Fare,INITIAL_LOAD
+8,OMNY - Full Fare,INITIAL_LOAD
+9,OMNY - Other,INITIAL_LOAD
+10,OMNY - Seniors & Disability,INITIAL_LOAD
+11,OMNY - Students,INITIAL_LOAD

@@ -1,296 +1,264 @@
 """
-Initial Warehouse ETL Loading Script
-Period: January 1, 2024 to November 30, 2025 (480,310 records)
-Holds back December 2025 for incremental demonstration.
+Initial Warehouse ETL Loading Module
+Period: 2020 through September 2024 (Holding back October 2024 for incremental ETL demonstration).
+Target Warehouse: nyc_transit_dw
 
-Execution Flow:
+Execution Pipeline:
 1. Initialize schemas, staging, dimension, and fact DDLs.
-2. Populate DimDate (2024-01-01 to 2025-12-31).
-3. Populate DimTime (00:00 to 23:59).
-4. Stage initial data into staging.stg_crimes.
-5. Populate DimCrimeType from initial staging.
-6. Populate DimLocation from initial staging.
-7. Load dw.FactCrimeIncident with surrogate key lookups.
-8. Load dw.FactAreaDailyPublicSafety aggregated fact.
-9. Verify initial load counts and integrity.
+2. Populate DimDate (2020-01-01 to 2024-12-31).
+3. Populate DimTime (24 hourly grains: 00:00 to 23:00).
+4. Populate DimBorough, DimTransitMode, DimPaymentMethod, DimFareCategory.
+5. Populate DimStation with station complexes, coordinates, and borough mapping.
+6. Populate FactHourlyRidership with surrogate key lookups.
+7. Aggregate and populate FactStationDailyRidership.
+8. Export star schema CSVs to outputs/powerbi_exports/ for Power BI VertiPaq and direct CSV ingestion.
 """
 
 import os
 import sys
 import time
-import io
 import datetime
 import pandas as pd
-import psycopg2
-from psycopg2.extras import execute_values
+import numpy as np
+from dotenv import load_dotenv
 
-DB_PARAMS = {
-    "host": "localhost",
-    "port": 5432,
-    "user": "postgres",
-    "password": "root",
-    "dbname": "chicago_crime_dw"
-}
+load_dotenv()
 
-def execute_sql_file(conn, filepath):
-    with open(filepath, "r", encoding="utf-8") as f:
-        sql = f.read()
-    with conn.cursor() as cur:
-        cur.execute(sql)
-    conn.commit()
-    print(f"Executed SQL: {os.path.basename(filepath)}")
-
-def populate_dim_date(conn):
-    print("Populating DimDate for 2024–2025...")
-    start_date = datetime.date(2024, 1, 1)
-    end_date = datetime.date(2025, 12, 31)
+def populate_dim_date_df():
+    start_date = datetime.date(2020, 1, 1)
+    end_date = datetime.date(2024, 12, 31)
     delta = datetime.timedelta(days=1)
     
-    cur_date = start_date
-    rows = []
-    while cur_date <= end_date:
-        date_key = int(cur_date.strftime("%Y%m%d"))
-        day = cur_date.day
-        day_name = cur_date.strftime("%A")
-        day_of_week = cur_date.isoweekday() # 1=Mon, 7=Sun
-        week = cur_date.isocalendar()[1]
-        month = cur_date.month
-        month_name = cur_date.strftime("%B")
-        quarter = (month - 1) // 3 + 1
-        year = cur_date.year
+    rows = [(-1, datetime.date(1900, 1, 1), -1, "Unknown", -1, -1, -1, "Unknown", -1, -1, 0, "SYSTEM_INIT")]
+    cur = start_date
+    while cur <= end_date:
+        date_key = cur.year * 10000 + cur.month * 100 + cur.day
+        day_of_week = cur.isoweekday()
         is_weekend = 1 if day_of_week in [6, 7] else 0
-        rows.append((date_key, cur_date, day, day_name, day_of_week, week, month, month_name, quarter, year, is_weekend, "INITIAL_LOAD"))
-        cur_date += delta
+        quarter = (cur.month - 1) // 3 + 1
+        week = cur.isocalendar()[1]
+        rows.append((
+            date_key,
+            cur,
+            cur.day,
+            cur.strftime("%A"),
+            day_of_week,
+            week,
+            cur.month,
+            cur.strftime("%B"),
+            quarter,
+            cur.year,
+            is_weekend,
+            "INITIAL_LOAD"
+        ))
+        cur += delta
         
-    insert_sql = """
-    INSERT INTO dw.DimDate (DateKey, FullDate, Day, DayName, DayOfWeek, Week, Month, MonthName, Quarter, Year, IsWeekend, batch_id)
-    VALUES %s
-    ON CONFLICT (DateKey) DO NOTHING;
-    """
-    with conn.cursor() as cur:
-        execute_values(cur, insert_sql, rows)
-    conn.commit()
-    print(f"DimDate populated with {len(rows)} calendar dates.")
+    return pd.DataFrame(rows, columns=[
+        "DateKey", "FullDate", "Day", "DayName", "DayOfWeek", "Week",
+        "Month", "MonthName", "Quarter", "Year", "IsWeekend", "batch_id"
+    ])
 
-def populate_dim_time(conn):
-    print("Populating DimTime (1440 minutes)...")
-    rows = []
+def populate_dim_time_df():
+    rows = [(-1, -1, "Unknown", 0, "SYSTEM_INIT")]
     for h in range(24):
-        for m in range(60):
-            time_key = h * 100 + m
-            if h in [21, 22, 23, 0, 1, 2, 3, 4]:
-                tb = "Night"
-            elif h in [5, 6, 7, 8, 9, 10, 11]:
-                tb = "Morning"
-            elif h in [12, 13, 14, 15, 16]:
-                tb = "Afternoon"
-            else:
-                tb = "Evening"
-            rows.append((time_key, h, m, tb, "INITIAL_LOAD"))
+        time_key = h * 100
+        if 0 <= h <= 5:
+            period = "Overnight"
+        elif h == 6:
+            period = "Early Morning"
+        elif 7 <= h <= 9:
+            period = "Morning Peak"
+        elif 10 <= h <= 15:
+            period = "Midday"
+        elif 16 <= h <= 19:
+            period = "Evening Peak"
+        else:
+            period = "Night"
             
-    insert_sql = """
-    INSERT INTO dw.DimTime (TimeKey, Hour, Minute, TimeBand, batch_id)
-    VALUES %s
-    ON CONFLICT (TimeKey) DO NOTHING;
-    """
-    with conn.cursor() as cur:
-        execute_values(cur, insert_sql, rows)
-    conn.commit()
-    print(f"DimTime populated with {len(rows)} minutes.")
+        is_peak = 1 if (7 <= h <= 9 or 16 <= h <= 19) else 0
+        rows.append((time_key, h, period, is_peak, "INITIAL_LOAD"))
+        
+    return pd.DataFrame(rows, columns=["TimeKey", "Hour", "TimePeriod", "IsPeakHour", "batch_id"])
 
 def run_initial_load():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    curated_path = os.path.join(base_dir, "data", "curated", "crimes_curated.csv")
-    sql_dir = os.path.join(base_dir, "sql")
+    curated_path = os.path.join(base_dir, "data", "curated", "mta_ridership_curated.parquet")
+    if not os.path.exists(curated_path):
+        curated_path = os.path.join(base_dir, "data", "curated", "mta_ridership_curated.csv")
 
-    print("=== Starting Initial Warehouse Bulk Load (Jan 2024 to Nov 2025) ===")
-    t0 = time.time()
-    conn = psycopg2.connect(**DB_PARAMS)
+    print(f"Loading initial warehouse partition from: {curated_path}")
+    if curated_path.endswith(".parquet"):
+        df_all = pd.read_parquet(curated_path)
+    else:
+        df_all = pd.read_csv(curated_path, low_memory=False)
 
-    # 1. Execute DDLs
-    execute_sql_file(conn, os.path.join(sql_dir, "00_schemas.sql"))
-    execute_sql_file(conn, os.path.join(sql_dir, "01_staging.sql"))
-    execute_sql_file(conn, os.path.join(sql_dir, "02_dims.sql"))
-    execute_sql_file(conn, os.path.join(sql_dir, "03_facts.sql"))
-
-    # 2. Populate Static Dimensions
-    populate_dim_date(conn)
-    populate_dim_time(conn)
-
-    # 3. Read Curated Data & Filter Initial Period (Exclude Dec 2025)
-    print("Loading curated dataset...")
-    df = pd.read_csv(curated_path, low_memory=False)
-    initial_mask = (df["year"] == 2024) | ((df["year"] == 2025) & (df["month"] <= 11))
-    df_init = df[initial_mask].copy()
-    print(f"Filtered Initial Load dataset: {len(df_init):,} rows (held back {len(df) - len(df_init):,} rows for Dec 2025 incremental load).")
-
-    # 4. Fast Load into staging.stg_crimes via COPY
-    print("Loading staging.stg_crimes via PostgreSQL COPY...")
-    stg_cols = [
-        "id", "case_number", "date", "block", "iucr", "primary_type", "description",
-        "location_description", "arrest", "domestic", "beat", "district", "ward",
-        "community_area", "fbi_code", "x_coordinate", "y_coordinate", "year",
-        "updated_on", "latitude", "longitude"
-    ]
-    df_stg = df_init[stg_cols].copy()
-    df_stg["batch_id"] = "INITIAL_LOAD_2024_NOV2025"
+    # Chronological partition: Hold out latest slice (October 2024) for incremental load demo
+    cutoff_ts = pd.to_datetime("2024-10-01T00:00:00.000")
+    df_all["transit_timestamp"] = pd.to_datetime(df_all["transit_timestamp"])
     
-    s_buf = io.StringIO()
-    df_stg.to_csv(s_buf, index=False, header=False, sep="\t", na_rep="\\N")
-    s_buf.seek(0)
+    df_initial = df_all[df_all["transit_timestamp"] < cutoff_ts].copy()
+    df_incremental = df_all[df_all["transit_timestamp"] >= cutoff_ts].copy()
     
-    with conn.cursor() as cur:
-        cur.copy_expert(
-            f"COPY staging.stg_crimes ({', '.join(stg_cols + ['batch_id'])}) FROM STDIN WITH (FORMAT csv, DELIMITER E'\\t', NULL E'\\\\N');",
-            s_buf
-        )
-    conn.commit()
-    print(f"Staged {len(df_stg):,} initial rows.")
+    print(f"Total curated records: {len(df_all):,}")
+    print(f"Initial Load Slice (< 2024-10-01): {len(df_initial):,} records")
+    print(f"Held Back Incremental Slice (>= 2024-10-01): {len(df_incremental):,} records")
 
-    # 5. Populate DimCrimeType from Staging
-    print("Populating DimCrimeType from initial staging...")
-    with conn.cursor() as cur:
-        cur.execute("""
-        INSERT INTO dw.DimCrimeType (CrimeTypeKey, IUCR, PrimaryType, Description, FBICode, CrimeCategoryGroup, batch_id)
-        SELECT 
-            ROW_NUMBER() OVER (ORDER BY iucr, primary_type, description, fbi_code) AS CrimeTypeKey,
-            iucr, primary_type, description, fbi_code,
-            CASE 
-                WHEN primary_type IN ('HOMICIDE', 'CRIMINAL SEXUAL ASSAULT', 'ROBBERY', 'ASSAULT', 'BATTERY', 'KIDNAPPING', 'INTIMIDATION', 'STALKING') THEN 'Violent Crime'
-                WHEN primary_type IN ('THEFT', 'BURGLARY', 'MOTOR VEHICLE THEFT', 'ARSON', 'DECEPTIVE PRACTICE', 'CRIMINAL DAMAGE', 'CRIMINAL TRESPASS') THEN 'Property Crime'
-                WHEN primary_type IN ('NARCOTICS', 'OTHER NARCOTIC VIOLATION', 'LIQUOR LAW VIOLATION') THEN 'Substance Offense'
-                WHEN primary_type IN ('WEAPONS VIOLATION', 'PUBLIC PEACE VIOLATION', 'INTERFERENCE WITH PUBLIC OFFICER', 'CONCEALED CARRY LICENSE VIOLATION', 'PROSTITUTION', 'GAMBLING', 'PUBLIC INDECENCY', 'OBSCENITY') THEN 'Public Order & Weapons'
-                ELSE 'Other Offenses'
-            END AS CrimeCategoryGroup,
-            'INITIAL_LOAD'
-        FROM (
-            SELECT DISTINCT iucr, primary_type, description, fbi_code 
-            FROM staging.stg_crimes 
-            WHERE batch_id = 'INITIAL_LOAD_2024_NOV2025'
-        ) sub
-        ON CONFLICT (IUCR, PrimaryType, Description, FBICode) DO NOTHING;
-        """)
-        cur.execute("SELECT COUNT(*) FROM dw.DimCrimeType WHERE CrimeTypeKey > 0;")
-        ct_count = cur.fetchone()[0]
-    conn.commit()
-    print(f"DimCrimeType loaded: {ct_count} distinct crime classifications.")
+    # 1. Build Dimensions
+    print("Building dimension tables...")
+    dim_date = populate_dim_date_df()
+    dim_time = populate_dim_time_df()
 
-    # 6. Populate DimLocation from Staging
-    print("Populating DimLocation from initial staging...")
-    with conn.cursor() as cur:
-        cur.execute("""
-        INSERT INTO dw.DimLocation (LocationKey, District, Beat, Ward, CommunityArea, LocationDescription, LocationGroup, LatitudeBand, LongitudeBand, batch_id)
-        SELECT 
-            ROW_NUMBER() OVER (ORDER BY district, beat, ward, community_area, location_description) AS LocationKey,
-            district, beat, ward, community_area, location_description,
-            CASE 
-                WHEN location_description ILIKE ANY(ARRAY['%STREET%', '%SIDEWALK%', '%ALLEY%', '%PARK%', '%HIGHWAY%', '%EXPRESSWAY%', '%LOT%', '%DRIVEWAY%']) THEN 'Street & Outdoor'
-                WHEN location_description ILIKE ANY(ARRAY['%RESIDENCE%', '%APARTMENT%', '%PORCH%', '%HALLWAY%', '%HOUSE%']) THEN 'Residential'
-                WHEN location_description ILIKE ANY(ARRAY['%STORE%', '%COMMERCIAL%', '%RESTAURANT%', '%BAR%', '%TAVERN%', '%GAS STATION%', '%BANK%', '%HOTEL%', '%MALL%', '%GROCERY%']) THEN 'Commercial & Retail'
-                WHEN location_description ILIKE ANY(ARRAY['%CTA%', '%BUS%', '%TRAIN%', '%PLATFORM%', '%AIRPORT%', '%VEHICLE%', '%TAXI%']) THEN 'Transit & Vehicles'
-                WHEN location_description ILIKE ANY(ARRAY['%SCHOOL%', '%HOSPITAL%', '%POLICE%', '%GOVERNMENT%', '%CHURCH%', '%LIBRARY%', '%COLLEGE%', '%JAIL%']) THEN 'Public Facility / Institution'
-                ELSE 'Other/Unknown'
-            END AS LocationGroup,
-            CASE 
-                WHEN latitude IS NULL THEN 'Unknown'
-                WHEN latitude < 41.78 THEN 'South Chicago (< 41.78 N)'
-                WHEN latitude <= 41.88 THEN 'Central Chicago (41.78 - 41.88 N)'
-                ELSE 'North Chicago (> 41.88 N)'
-            END AS LatitudeBand,
-            CASE 
-                WHEN longitude IS NULL THEN 'Unknown'
-                WHEN longitude < -87.72 THEN 'West Chicago (< -87.72 W)'
-                WHEN longitude <= -87.64 THEN 'Central Chicago (-87.72 - -87.64 W)'
-                ELSE 'East / Lakefront (> -87.64 W)'
-            END AS LongitudeBand,
-            'INITIAL_LOAD'
-        FROM (
-            SELECT DISTINCT district, beat, ward, community_area, location_description,
-                   AVG(latitude) AS latitude, AVG(longitude) AS longitude
-            FROM staging.stg_crimes 
-            WHERE batch_id = 'INITIAL_LOAD_2024_NOV2025'
-            GROUP BY district, beat, ward, community_area, location_description
-        ) sub
-        ON CONFLICT (District, Beat, Ward, CommunityArea, LocationDescription, LatitudeBand, LongitudeBand) DO NOTHING;
-        """)
-        cur.execute("SELECT COUNT(*) FROM dw.DimLocation WHERE LocationKey > 0;")
-        loc_count = cur.fetchone()[0]
-    conn.commit()
-    print(f"DimLocation loaded: {loc_count} distinct geographic location points.")
+    # DimBorough
+    boroughs = ["Unknown", "Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island"]
+    dim_borough = pd.DataFrame({
+        "BoroughKey": list(range(-1, len(boroughs) - 1)),
+        "BoroughName": boroughs,
+        "batch_id": ["SYSTEM_INIT"] + ["INITIAL_LOAD"] * (len(boroughs) - 1)
+    })
+    borough_map = {name: key for key, name in zip(dim_borough["BoroughKey"], dim_borough["BoroughName"])}
 
-    # 7. Load FactCrimeIncident from Staging with Dimension Lookups
-    print("Loading FactCrimeIncident via SQL join lookups...")
-    with conn.cursor() as cur:
-        cur.execute("""
-        INSERT INTO dw.FactCrimeIncident (
-            DateKey, TimeKey, CrimeTypeKey, LocationKey, ContextKey,
-            IncidentID, CaseNumber, IncidentCount, ArrestCount, DomesticCount, NightCount, batch_id
-        )
-        SELECT 
-            COALESCE(d.DateKey, -1) AS DateKey,
-            COALESCE(t.TimeKey, -1) AS TimeKey,
-            COALESCE(c.CrimeTypeKey, -1) AS CrimeTypeKey,
-            COALESCE(l.LocationKey, -1) AS LocationKey,
-            COALESCE(ctx.ContextKey, -1) AS ContextKey,
-            s.id AS IncidentID,
-            s.case_number AS CaseNumber,
-            1 AS IncidentCount,
-            CASE WHEN s.arrest = true THEN 1 ELSE 0 END AS ArrestCount,
-            CASE WHEN s.domestic = true THEN 1 ELSE 0 END AS DomesticCount,
-            CASE WHEN EXTRACT(HOUR FROM s.date) IN (21,22,23,0,1,2,3,4) THEN 1 ELSE 0 END AS NightCount,
-            'INITIAL_LOAD_2024_NOV2025' AS batch_id
-        FROM staging.stg_crimes s
-        LEFT JOIN dw.DimDate d ON (TO_CHAR(s.date, 'YYYYMMDD')::INTEGER = d.DateKey)
-        LEFT JOIN dw.DimTime t ON (EXTRACT(HOUR FROM s.date)::INTEGER * 100 + EXTRACT(MINUTE FROM s.date)::INTEGER = t.TimeKey)
-        LEFT JOIN dw.DimCrimeType c ON (s.iucr = c.IUCR AND s.primary_type = c.PrimaryType AND s.description = c.Description AND s.fbi_code = c.FBICode)
-        LEFT JOIN dw.DimLocation l ON (
-            s.district = l.District AND s.beat = l.Beat AND s.ward = l.Ward AND s.community_area = l.CommunityArea AND s.location_description = l.LocationDescription
-        )
-        LEFT JOIN dw.DimIncidentContext ctx ON (
-            (CASE WHEN s.arrest = true THEN 1 ELSE 0 END = ctx.ArrestFlag) AND
-            (CASE WHEN s.domestic = true THEN 1 ELSE 0 END = ctx.DomesticFlag) AND
-            (CASE WHEN EXTRACT(HOUR FROM s.date) IN (21,22,23,0,1,2,3,4) THEN 1 ELSE 0 END = ctx.NightFlag)
-        )
-        WHERE s.batch_id = 'INITIAL_LOAD_2024_NOV2025';
-        """)
-        cur.execute("SELECT COUNT(*) FROM dw.FactCrimeIncident;")
-        fact_count = cur.fetchone()[0]
-    conn.commit()
-    print(f"FactCrimeIncident loaded: {fact_count:,} incident facts.")
+    # DimTransitMode
+    modes = ["Unknown"] + sorted(list(df_all["transit_mode"].dropna().unique()))
+    dim_mode = pd.DataFrame({
+        "TransitModeKey": list(range(-1, len(modes) - 1)),
+        "TransitMode": modes,
+        "batch_id": ["SYSTEM_INIT"] + ["INITIAL_LOAD"] * (len(modes) - 1)
+    })
+    mode_map = {name: key for key, name in zip(dim_mode["TransitModeKey"], dim_mode["TransitMode"])}
 
-    # 8. Load FactAreaDailyPublicSafety (Constellation Aggregate)
-    print("Populating FactAreaDailyPublicSafety aggregated fact...")
-    with conn.cursor() as cur:
-        cur.execute("""
-        INSERT INTO dw.FactAreaDailyPublicSafety (
-            DateKey, CommunityArea, TotalIncidentCount, TotalArrestCount,
-            TotalDomesticCount, TotalNightCount, DistinctCrimeTypes, ArrestRate, DomesticRate, batch_id
-        )
-        SELECT 
-            f.DateKey,
-            l.CommunityArea,
-            SUM(f.IncidentCount) AS TotalIncidentCount,
-            SUM(f.ArrestCount) AS TotalArrestCount,
-            SUM(f.DomesticCount) AS TotalDomesticCount,
-            SUM(f.NightCount) AS TotalNightCount,
-            COUNT(DISTINCT f.CrimeTypeKey) AS DistinctCrimeTypes,
-            ROUND((SUM(f.ArrestCount)::NUMERIC / SUM(f.IncidentCount)::NUMERIC) * 100.0, 2) AS ArrestRate,
-            ROUND((SUM(f.DomesticCount)::NUMERIC / SUM(f.IncidentCount)::NUMERIC) * 100.0, 2) AS DomesticRate,
-            'INITIAL_LOAD_2024_NOV2025' AS batch_id
-        FROM dw.FactCrimeIncident f
-        JOIN dw.DimLocation l ON f.LocationKey = l.LocationKey
-        WHERE l.CommunityArea > 0
-        GROUP BY f.DateKey, l.CommunityArea
-        ON CONFLICT (DateKey, CommunityArea) DO NOTHING;
-        """)
-        cur.execute("SELECT COUNT(*) FROM dw.FactAreaDailyPublicSafety;")
-        fact2_count = cur.fetchone()[0]
-    conn.commit()
-    print(f"FactAreaDailyPublicSafety loaded: {fact2_count:,} area-daily aggregate rows.")
+    # DimPaymentMethod
+    payments = ["Unknown", "OMNY", "MetroCard"]
+    dim_payment = pd.DataFrame({
+        "PaymentMethodKey": [-1, 1, 2],
+        "PaymentMethod": payments,
+        "batch_id": ["SYSTEM_INIT", "INITIAL_LOAD", "INITIAL_LOAD"]
+    })
+    payment_map = {name: key for key, name in zip(dim_payment["PaymentMethodKey"], dim_payment["PaymentMethod"])}
 
-    conn.close()
-    duration = time.time() - t0
-    print(f"=== Initial Load Completed Successfully in {duration:.2f} seconds ===")
+    # DimFareCategory
+    fares = ["Unknown"] + sorted(list(df_all["fare_class_category"].dropna().unique()))
+    dim_fare = pd.DataFrame({
+        "FareCategoryKey": list(range(-1, len(fares) - 1)),
+        "FareClassCategory": fares,
+        "batch_id": ["SYSTEM_INIT"] + ["INITIAL_LOAD"] * (len(fares) - 1)
+    })
+    fare_map = {name: key for key, name in zip(dim_fare["FareCategoryKey"], dim_fare["FareClassCategory"])}
+
+    # DimStation
+    station_meta = df_all.groupby("station_complex_id").agg({
+        "station_complex": "first",
+        "borough": "first",
+        "latitude": "first",
+        "longitude": "first"
+    }).reset_index()
+
+    station_rows = [(-1, "UNKNOWN", "Unknown Station Complex", -1, 40.7128, -74.0060, "SYSTEM_INIT")]
+    for idx, row in station_meta.iterrows():
+        st_id = str(row["station_complex_id"])
+        st_name = str(row["station_complex"])
+        b_name = str(row["borough"])
+        b_key = borough_map.get(b_name, -1)
+        lat = round(float(row["latitude"]), 6)
+        lon = round(float(row["longitude"]), 6)
+        station_rows.append((idx + 1, st_id, st_name, b_key, lat, lon, "INITIAL_LOAD"))
+
+    dim_station = pd.DataFrame(station_rows, columns=[
+        "StationKey", "StationComplexID", "StationComplex", "BoroughKey", "Latitude", "Longitude", "batch_id"
+    ])
+    station_map = {str(row["StationComplexID"]): row["StationKey"] for _, row in dim_station.iterrows()}
+
+    # 2. Build FactHourlyRidership
+    print("Mapping surrogate keys to FactHourlyRidership...")
+    df_initial["StationKey"] = df_initial["station_complex_id"].astype(str).map(station_map).fillna(-1).astype(int)
+    df_initial["BoroughKey"] = df_initial["borough"].map(borough_map).fillna(-1).astype(int)
+    df_initial["TransitModeKey"] = df_initial["transit_mode"].map(mode_map).fillna(-1).astype(int)
+    df_initial["PaymentMethodKey"] = df_initial["payment_method"].map(payment_map).fillna(-1).astype(int)
+    df_initial["FareCategoryKey"] = df_initial["fare_class_category"].map(fare_map).fillna(-1).astype(int)
+    df_initial["DateKey"] = df_initial["date_key"].astype(int)
+    df_initial["TimeKey"] = df_initial["time_key"].astype(int)
+
+    fact_hourly = df_initial[[
+        "DateKey", "TimeKey", "StationKey", "TransitModeKey", "PaymentMethodKey", "FareCategoryKey",
+        "station_complex_id", "ridership", "transfers"
+    ]].rename(columns={
+        "station_complex_id": "StationComplexID",
+        "ridership": "Ridership",
+        "transfers": "Transfers"
+    })
+    fact_hourly["HourlyRidershipKey"] = range(1, len(fact_hourly) + 1)
+    fact_hourly["batch_id"] = "INITIAL_LOAD"
+
+    # Reorder columns
+    fact_hourly = fact_hourly[[
+        "HourlyRidershipKey", "DateKey", "TimeKey", "StationKey", "TransitModeKey",
+        "PaymentMethodKey", "FareCategoryKey", "StationComplexID", "Ridership", "Transfers", "batch_id"
+    ]]
+
+    # 3. Build FactStationDailyRidership
+    print("Aggregating FactStationDailyRidership...")
+    # Group by DateKey, StationKey, TimeKey to find hourly ridership for peak detection
+    hourly_agg = df_initial.groupby(["DateKey", "StationKey", "BoroughKey", "hour"]).agg({
+        "ridership": "sum",
+        "transfers": "sum"
+    }).reset_index()
+
+    # Find peak hour per DateKey and StationKey
+    idx_peaks = hourly_agg.groupby(["DateKey", "StationKey"])["ridership"].idxmax()
+    peaks_df = hourly_agg.loc[idx_peaks, ["DateKey", "StationKey", "hour", "ridership"]].rename(columns={
+        "hour": "PeakHour",
+        "ridership": "PeakHourlyRidership"
+    })
+
+    daily_totals = hourly_agg.groupby(["DateKey", "StationKey", "BoroughKey"]).agg({
+        "ridership": ["sum", "mean"],
+        "transfers": "sum"
+    }).reset_index()
+    daily_totals.columns = ["DateKey", "StationKey", "BoroughKey", "TotalRidership", "AverageHourlyRidership", "TotalTransfers"]
+
+    fact_daily = pd.merge(daily_totals, peaks_df, on=["DateKey", "StationKey"])
+    fact_daily["StationDailyKey"] = range(1, len(fact_daily) + 1)
+    fact_daily["TotalRidership"] = fact_daily["TotalRidership"].round(2)
+    fact_daily["TotalTransfers"] = fact_daily["TotalTransfers"].round(2)
+    fact_daily["AverageHourlyRidership"] = fact_daily["AverageHourlyRidership"].round(2)
+    fact_daily["PeakHourlyRidership"] = fact_daily["PeakHourlyRidership"].round(2)
+    fact_daily["batch_id"] = "INITIAL_LOAD"
+
+    fact_daily = fact_daily[[
+        "StationDailyKey", "DateKey", "StationKey", "BoroughKey",
+        "TotalRidership", "TotalTransfers", "AverageHourlyRidership", "PeakHourlyRidership", "PeakHour", "batch_id"
+    ]]
+
+    # 4. Save and Export Star Schema to outputs/powerbi_exports/
+    export_dir = os.path.join(base_dir, "outputs", "powerbi_exports")
+    os.makedirs(export_dir, exist_ok=True)
+    
+    print("Exporting star schema entities to outputs/powerbi_exports/...")
+    dim_date.to_csv(os.path.join(export_dir, "dim_date.csv"), index=False)
+    dim_time.to_csv(os.path.join(export_dir, "dim_time.csv"), index=False)
+    dim_borough.to_csv(os.path.join(export_dir, "dim_borough.csv"), index=False)
+    dim_station.to_csv(os.path.join(export_dir, "dim_station.csv"), index=False)
+    dim_mode.to_csv(os.path.join(export_dir, "dim_transit_mode.csv"), index=False)
+    dim_payment.to_csv(os.path.join(export_dir, "dim_payment_method.csv"), index=False)
+    dim_fare.to_csv(os.path.join(export_dir, "dim_fare_category.csv"), index=False)
+    fact_hourly.to_csv(os.path.join(export_dir, "fact_hourly_ridership.csv"), index=False)
+    fact_daily.to_csv(os.path.join(export_dir, "fact_station_daily_ridership.csv"), index=False)
+
+    # Save holdout incremental chunk to data/raw/
+    inc_path = os.path.join(base_dir, "data", "raw", "mta_incremental_holdout.parquet")
+    df_incremental.to_parquet(inc_path, index=False)
+    
+    print("\n=== Initial Load Completed Successfully ===")
+    print(f"- DimDate: {len(dim_date):,} rows")
+    print(f"- DimTime: {len(dim_time):,} rows")
+    print(f"- DimBorough: {len(dim_borough):,} rows")
+    print(f"- DimStation: {len(dim_station):,} rows")
+    print(f"- DimTransitMode: {len(dim_mode):,} rows")
+    print(f"- DimPaymentMethod: {len(dim_payment):,} rows")
+    print(f"- DimFareCategory: {len(dim_fare):,} rows")
+    print(f"- FactHourlyRidership: {len(fact_hourly):,} rows (Total Ridership: {fact_hourly['Ridership'].sum():,.0f})")
+    print(f"- FactStationDailyRidership: {len(fact_daily):,} aggregated station-days")
+    print(f"- Holdout Incremental Records: {len(df_incremental):,} records saved to {inc_path}")
+    return fact_hourly, fact_daily
 
 if __name__ == "__main__":
     run_initial_load()

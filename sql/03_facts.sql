@@ -1,54 +1,56 @@
 -- ====================================================================
--- Script 03: Fact Tables DDL (Fact Constellation)
--- Implements FactCrimeIncident (atomic incident grain) and 
--- FactAreaDailyPublicSafety (Community Area x Date grain)
+-- Script 03: Fact Tables DDL (Fact Constellation Architecture)
+-- Implements FactHourlyRidership (atomic transaction grain) and 
+-- FactStationDailyRidership (aggregated periodic snapshot grain)
+-- Project: NYC Transit Intelligence - MTA Subway Ridership DW
 -- ====================================================================
 
--- 1. Primary Fact: FactCrimeIncident
-DROP TABLE IF EXISTS dw.FactCrimeIncident CASCADE;
+-- 1. Atomic Fact Table: FactHourlyRidership
+DROP TABLE IF EXISTS dw.FactHourlyRidership CASCADE;
 
-CREATE TABLE dw.FactCrimeIncident (
-    IncidentKey BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    -- Conformed Foreign Keys
+CREATE TABLE dw.FactHourlyRidership (
+    HourlyRidershipKey BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    -- Conformed Dimension Foreign Keys
     DateKey INTEGER NOT NULL REFERENCES dw.DimDate(DateKey),
     TimeKey INTEGER NOT NULL REFERENCES dw.DimTime(TimeKey),
-    CrimeTypeKey INTEGER NOT NULL REFERENCES dw.DimCrimeType(CrimeTypeKey),
-    LocationKey INTEGER NOT NULL REFERENCES dw.DimLocation(LocationKey),
-    ContextKey INTEGER NOT NULL REFERENCES dw.DimIncidentContext(ContextKey),
+    StationKey INTEGER NOT NULL REFERENCES dw.DimStation(StationKey),
+    TransitModeKey INTEGER NOT NULL REFERENCES dw.DimTransitMode(TransitModeKey),
+    PaymentMethodKey INTEGER NOT NULL REFERENCES dw.DimPaymentMethod(PaymentMethodKey),
+    FareCategoryKey INTEGER NOT NULL REFERENCES dw.DimFareCategory(FareCategoryKey),
     -- Degenerate Dimensions
-    IncidentID BIGINT NOT NULL,
-    CaseNumber VARCHAR(20) NOT NULL,
+    StationComplexID VARCHAR(30) NOT NULL,
     -- Additive Measures
-    IncidentCount INTEGER DEFAULT 1 NOT NULL,
-    ArrestCount INTEGER DEFAULT 0 NOT NULL,
-    DomesticCount INTEGER DEFAULT 0 NOT NULL,
-    NightCount INTEGER DEFAULT 0 NOT NULL,
+    Ridership NUMERIC(12, 2) NOT NULL DEFAULT 0.0,
+    Transfers NUMERIC(12, 2) NOT NULL DEFAULT 0.0,
     -- Audit Tracking
     batch_id VARCHAR(50) DEFAULT 'INITIAL_LOAD',
     load_timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- 2. Constellation Fact: FactAreaDailyPublicSafety
-DROP TABLE IF EXISTS dw.FactAreaDailyPublicSafety CASCADE;
+COMMENT ON TABLE dw.FactHourlyRidership IS 'Atomic hourly ridership fact table storing one row per timestamp, station complex, payment method, and fare category';
+COMMENT ON COLUMN dw.FactHourlyRidership.Ridership IS 'Total turnstile passenger entries. Note: transfers are already included within this count';
+COMMENT ON COLUMN dw.FactHourlyRidership.Transfers IS 'Sub-count of passenger entries that are transfer validations';
 
-CREATE TABLE dw.FactAreaDailyPublicSafety (
-    AreaDailyKey BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    -- Conformed Foreign Keys
+
+-- 2. Aggregated Constellation Fact Table: FactStationDailyRidership
+DROP TABLE IF EXISTS dw.FactStationDailyRidership CASCADE;
+
+CREATE TABLE dw.FactStationDailyRidership (
+    StationDailyKey BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    -- Conformed Dimension Foreign Keys
     DateKey INTEGER NOT NULL REFERENCES dw.DimDate(DateKey),
-    CommunityArea INTEGER NOT NULL,
+    StationKey INTEGER NOT NULL REFERENCES dw.DimStation(StationKey),
+    BoroughKey INTEGER NOT NULL REFERENCES dw.DimBorough(BoroughKey),
     -- Aggregated Measures
-    TotalIncidentCount INTEGER NOT NULL,
-    TotalArrestCount INTEGER NOT NULL,
-    TotalDomesticCount INTEGER NOT NULL,
-    TotalNightCount INTEGER NOT NULL,
-    DistinctCrimeTypes INTEGER NOT NULL,
-    ArrestRate NUMERIC(5, 2) NOT NULL,
-    DomesticRate NUMERIC(5, 2) NOT NULL,
+    TotalRidership NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
+    TotalTransfers NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
+    AverageHourlyRidership NUMERIC(12, 2) NOT NULL DEFAULT 0.0,
+    PeakHourlyRidership NUMERIC(12, 2) NOT NULL DEFAULT 0.0,
+    PeakHour INTEGER NOT NULL,
     -- Audit Tracking
     batch_id VARCHAR(50) DEFAULT 'INITIAL_LOAD',
     load_timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uq_area_date UNIQUE (DateKey, CommunityArea)
+    CONSTRAINT uq_station_daily_date UNIQUE (DateKey, StationKey)
 );
 
-COMMENT ON TABLE dw.FactCrimeIncident IS 'Atomic transaction fact table storing one row per reported crime incident';
-COMMENT ON TABLE dw.FactAreaDailyPublicSafety IS 'Aggregated periodic snapshot fact table storing daily public safety metrics per Community Area';
+COMMENT ON TABLE dw.FactStationDailyRidership IS 'Aggregated periodic snapshot fact table storing daily operational transit metrics per Station Complex';

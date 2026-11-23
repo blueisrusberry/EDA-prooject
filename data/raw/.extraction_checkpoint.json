@@ -1,0 +1,7 @@
+{
+  "completed_batches": [],
+  "total_rows": 140000,
+  "last_updated": "2026-11-23T06:18:46.827079+00:00",
+  "parquet_file": "data/raw\\mta_subway_ridership.parquet",
+  "csv_file": "data/raw\\mta_subway_ridership.csv"
+}

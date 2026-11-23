@@ -1,30 +1,31 @@
 -- ====================================================================
--- Script 04: Analytical Indexes
--- B-Tree indexes on all dimension foreign keys, high-cardinality analytical attributes,
--- and composite indexes for multi-dimensional roll-up queries.
+-- Script 04: Performance Indexing Strategy
+-- Optimized B-Tree and Composite Indexes for Dimensional Joins and Aggregations
+-- Project: NYC Transit Intelligence - MTA Subway Ridership DW
 -- ====================================================================
 
--- Foreign Key Indexes on FactCrimeIncident
-CREATE INDEX IF NOT EXISTS idx_fact_datekey ON dw.FactCrimeIncident(DateKey);
-CREATE INDEX IF NOT EXISTS idx_fact_timekey ON dw.FactCrimeIncident(TimeKey);
-CREATE INDEX IF NOT EXISTS idx_fact_crimetypekey ON dw.FactCrimeIncident(CrimeTypeKey);
-CREATE INDEX IF NOT EXISTS idx_fact_locationkey ON dw.FactCrimeIncident(LocationKey);
-CREATE INDEX IF NOT EXISTS idx_fact_contextkey ON dw.FactCrimeIncident(ContextKey);
-CREATE INDEX IF NOT EXISTS idx_fact_incidentid ON dw.FactCrimeIncident(IncidentID);
+-- 1. Indexes on FactHourlyRidership Foreign Keys
+CREATE INDEX IF NOT EXISTS idx_fact_hourly_date ON dw.FactHourlyRidership(DateKey);
+CREATE INDEX IF NOT EXISTS idx_fact_hourly_time ON dw.FactHourlyRidership(TimeKey);
+CREATE INDEX IF NOT EXISTS idx_fact_hourly_station ON dw.FactHourlyRidership(StationKey);
+CREATE INDEX IF NOT EXISTS idx_fact_hourly_payment ON dw.FactHourlyRidership(PaymentMethodKey);
+CREATE INDEX IF NOT EXISTS idx_fact_hourly_fare ON dw.FactHourlyRidership(FareCategoryKey);
+CREATE INDEX IF NOT EXISTS idx_fact_hourly_mode ON dw.FactHourlyRidership(TransitModeKey);
 
--- Composite Index for Common Analytical Slices
-CREATE INDEX IF NOT EXISTS idx_fact_date_crime ON dw.FactCrimeIncident(DateKey, CrimeTypeKey);
-CREATE INDEX IF NOT EXISTS idx_fact_date_location ON dw.FactCrimeIncident(DateKey, LocationKey);
+-- Composite Index for Time-Series Analysis at Station Complex Grain
+CREATE INDEX IF NOT EXISTS idx_fact_hourly_station_date ON dw.FactHourlyRidership(StationKey, DateKey, TimeKey);
 
--- Dimension Lookup Indexes
-CREATE INDEX IF NOT EXISTS idx_dimdate_ym ON dw.DimDate(Year, Month);
-CREATE INDEX IF NOT EXISTS idx_dimdate_quarter ON dw.DimDate(Quarter);
-CREATE INDEX IF NOT EXISTS idx_dimcrime_primary ON dw.DimCrimeType(PrimaryType);
-CREATE INDEX IF NOT EXISTS idx_dimcrime_category ON dw.DimCrimeType(CrimeCategoryGroup);
-CREATE INDEX IF NOT EXISTS idx_dimloc_district ON dw.DimLocation(District);
-CREATE INDEX IF NOT EXISTS idx_dimloc_community ON dw.DimLocation(CommunityArea);
-CREATE INDEX IF NOT EXISTS idx_dimloc_group ON dw.DimLocation(LocationGroup);
+-- Composite Index for Temporal & Payment Cross-Tabulations
+CREATE INDEX IF NOT EXISTS idx_fact_hourly_date_payment ON dw.FactHourlyRidership(DateKey, PaymentMethodKey);
 
--- FactAreaDailyPublicSafety Indexes
-CREATE INDEX IF NOT EXISTS idx_factarea_comm_date ON dw.FactAreaDailyPublicSafety(CommunityArea, DateKey);
-CREATE INDEX IF NOT EXISTS idx_factarea_date ON dw.FactAreaDailyPublicSafety(DateKey);
+-- 2. Indexes on FactStationDailyRidership
+CREATE INDEX IF NOT EXISTS idx_fact_daily_date ON dw.FactStationDailyRidership(DateKey);
+CREATE INDEX IF NOT EXISTS idx_fact_daily_station ON dw.FactStationDailyRidership(StationKey);
+CREATE INDEX IF NOT EXISTS idx_fact_daily_borough ON dw.FactStationDailyRidership(BoroughKey);
+
+-- 3. Dimension Indexes
+CREATE INDEX IF NOT EXISTS idx_dim_station_borough ON dw.DimStation(BoroughKey);
+CREATE INDEX IF NOT EXISTS idx_dim_date_year_month ON dw.DimDate(Year, Month);
+CREATE INDEX IF NOT EXISTS idx_dim_date_weekend ON dw.DimDate(IsWeekend);
+CREATE INDEX IF NOT EXISTS idx_dim_time_hour ON dw.DimTime(Hour);
+CREATE INDEX IF NOT EXISTS idx_dim_time_period ON dw.DimTime(TimePeriod);

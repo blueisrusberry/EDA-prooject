@@ -1,249 +1,303 @@
 -- ====================================================================
--- Script 05: Dimensional OLAP Queries and Mandatory Business Analysis
--- Implements Roll-Up, Drill-Down, Slice, Dice, Pivot, CUBE / GROUPING SETS,
--- and queries answering all 10 mandatory business analysis questions.
+-- Script 05: Dimensional OLAP Operations & Transportation Business Analytics
+-- Project: NYC Transit Intelligence - MTA Subway Hourly Ridership DW
+-- Dataset: MTA Subway Hourly Ridership (2020-2024)
+-- Contains:
+-- 1. Standard OLAP Primitives: ROLL-UP, DRILL-DOWN, SLICE, DICE, PIVOT, CUBE / GROUPING SETS
+-- 2. Ten Mandatory Transportation Business Questions with Analytical SQL
+-- 3. Advanced Longitudinal and COVID-Recovery Transit Analytics
 -- ====================================================================
 
--- 1. ROLL-UP: Multi-Level Temporal Roll-up (Month -> Quarter -> Year -> Grand Total)
-SELECT 
-        d.Year,
-        d.Quarter,
-        d.Month,
-        COUNT(f.IncidentKey) AS TotalIncidents,
-        SUM(f.ArrestCount) AS TotalArrests,
-        ROUND((SUM(f.ArrestCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS ArrestRate
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimDate d ON f.DateKey = d.DateKey
-    GROUP BY ROLLUP (d.Year, d.Quarter, d.Month)
-    ORDER BY d.Year NULLS LAST, d.Quarter NULLS LAST, d.Month NULLS LAST;;
+-- ====================================================================
+-- SECTION 1: CORE OLAP PRIMITIVES
+-- ====================================================================
 
--- 2. DRILL-DOWN: Temporal Drill-down (Month -> Day -> Hour during July 4th Peak Window)
+-- 1.1 ROLL-UP: Hierarchical Aggregation (Hourly -> Daily -> Monthly -> Quarterly -> Yearly)
 SELECT 
-        d.Month,
-        d.Day,
-        t.Hour,
-        COUNT(f.IncidentKey) AS IncidentVolume,
-        SUM(f.ArrestCount) AS Arrests,
-        SUM(f.DomesticCount) AS DomesticCrimes
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimDate d ON f.DateKey = d.DateKey
-    JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
-    WHERE d.Year = 2024 AND d.Month = 7 AND d.Day IN (4, 5) -- July 4th Holiday Drill-Down
-    GROUP BY d.Month, d.Day, t.Hour
-    ORDER BY d.Month, d.Day, t.Hour;;
+    d.Year,
+    d.Quarter,
+    d.Month,
+    d.FullDate,
+    t.Hour,
+    SUM(f.Ridership) AS TotalRidership,
+    SUM(f.Transfers) AS TotalTransfers
+FROM dw.FactHourlyRidership f
+JOIN dw.DimDate d ON f.DateKey = d.DateKey
+JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
+GROUP BY ROLLUP (d.Year, d.Quarter, d.Month, d.FullDate, t.Hour)
+ORDER BY d.Year NULLS LAST, d.Quarter NULLS LAST, d.Month NULLS LAST, d.FullDate NULLS LAST, t.Hour NULLS LAST;
 
--- 3. SLICE: Single-Dimension Filter (Harrison District 011 Crime Breakdown)
+-- 1.2 DRILL-DOWN: Decomposing Yearly Volume into Boroughs, Stations, and Peak Hours
 SELECT 
-        c.CrimeCategoryGroup,
-        c.PrimaryType,
-        COUNT(f.IncidentKey) AS IncidentsInDistrict11,
-        SUM(f.ArrestCount) AS Arrests,
-        ROUND((SUM(f.ArrestCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS ArrestRate
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimLocation l ON f.LocationKey = l.LocationKey
-    JOIN dw.DimCrimeType c ON f.CrimeTypeKey = c.CrimeTypeKey
-    WHERE l.District = '011' -- Harrison District Slice
-    GROUP BY c.CrimeCategoryGroup, c.PrimaryType
-    ORDER BY IncidentsInDistrict11 DESC
-    LIMIT 10;;
+    d.Year,
+    b.BoroughName,
+    s.StationComplex,
+    t.TimePeriod,
+    t.Hour,
+    SUM(f.Ridership) AS TotalRidership,
+    ROUND(AVG(f.Ridership), 2) AS AvgRidership
+FROM dw.FactHourlyRidership f
+JOIN dw.DimDate d ON f.DateKey = d.DateKey
+JOIN dw.DimStation s ON f.StationKey = s.StationKey
+JOIN dw.DimBorough b ON s.BoroughKey = b.BoroughKey
+JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
+WHERE d.Year = 2024
+GROUP BY d.Year, b.BoroughName, s.StationComplex, t.TimePeriod, t.Hour
+ORDER BY TotalRidership DESC
+LIMIT 50;
 
--- 4. DICE: Multi-Dimensional Sub-Cube (Districts 007, 011, 015 x Night/Evening x Violent/Property)
+-- 1.3 SLICE: Isolating Manhattan Subway Passenger Demand
 SELECT 
-        l.District,
-        c.CrimeCategoryGroup,
-        t.TimeBand,
-        COUNT(f.IncidentKey) AS IncidentCount,
-        SUM(f.ArrestCount) AS Arrests,
-        ROUND((SUM(f.ArrestCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS ArrestRate
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimLocation l ON f.LocationKey = l.LocationKey
-    JOIN dw.DimCrimeType c ON f.CrimeTypeKey = c.CrimeTypeKey
-    JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
-    WHERE l.District IN ('007', '011', '015') 
-      AND t.TimeBand IN ('Night', 'Evening')
-      AND c.CrimeCategoryGroup IN ('Violent Crime', 'Property Crime')
-    GROUP BY l.District, c.CrimeCategoryGroup, t.TimeBand
-    ORDER BY l.District, IncidentCount DESC;;
+    d.Year,
+    d.MonthName,
+    p.PaymentMethod,
+    SUM(f.Ridership) AS ManhattanRidership,
+    SUM(f.Transfers) AS ManhattanTransfers
+FROM dw.FactHourlyRidership f
+JOIN dw.DimStation s ON f.StationKey = s.StationKey
+JOIN dw.DimBorough b ON s.BoroughKey = b.BoroughKey
+JOIN dw.DimDate d ON f.DateKey = d.DateKey
+JOIN dw.DimPaymentMethod p ON f.PaymentMethodKey = p.PaymentMethodKey
+WHERE b.BoroughName = 'Manhattan'
+GROUP BY d.Year, d.MonthName, p.PaymentMethod
+ORDER BY d.Year, ManhattanRidership DESC;
 
--- 5. PIVOT: 2D Matrix Cross-Tabulation (Hour of Day x Day of Week)
+-- 1.4 DICE: Multi-Dimensional Slicing (Specific Boroughs, Payment Media, and Peak Periods)
 SELECT 
-        t.Hour,
-        COUNT(f.IncidentKey) FILTER (WHERE d.DayOfWeek = 1) AS Mon,
-        COUNT(f.IncidentKey) FILTER (WHERE d.DayOfWeek = 2) AS Tue,
-        COUNT(f.IncidentKey) FILTER (WHERE d.DayOfWeek = 3) AS Wed,
-        COUNT(f.IncidentKey) FILTER (WHERE d.DayOfWeek = 4) AS Thu,
-        COUNT(f.IncidentKey) FILTER (WHERE d.DayOfWeek = 5) AS Fri,
-        COUNT(f.IncidentKey) FILTER (WHERE d.DayOfWeek = 6) AS Sat,
-        COUNT(f.IncidentKey) FILTER (WHERE d.DayOfWeek = 7) AS Sun,
-        COUNT(f.IncidentKey) AS TotalHourlyVolume
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimDate d ON f.DateKey = d.DateKey
-    JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
-    GROUP BY t.Hour
-    ORDER BY t.Hour;;
+    b.BoroughName,
+    p.PaymentMethod,
+    fc.FareClassCategory,
+    t.TimePeriod,
+    SUM(f.Ridership) AS RidershipVolume,
+    ROUND(SUM(f.Transfers) / NULLIF(SUM(f.Ridership), 0) * 100, 2) AS TransferRatePct
+FROM dw.FactHourlyRidership f
+JOIN dw.DimStation s ON f.StationKey = s.StationKey
+JOIN dw.DimBorough b ON s.BoroughKey = b.BoroughKey
+JOIN dw.DimPaymentMethod p ON f.PaymentMethodKey = p.PaymentMethodKey
+JOIN dw.DimFareCategory fc ON f.FareCategoryKey = fc.FareCategoryKey
+JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
+WHERE b.BoroughName IN ('Manhattan', 'Brooklyn', 'Queens')
+  AND p.PaymentMethod IN ('OMNY', 'MetroCard')
+  AND t.TimePeriod IN ('Morning Peak', 'Evening Peak')
+GROUP BY b.BoroughName, p.PaymentMethod, fc.FareClassCategory, t.TimePeriod
+ORDER BY RidershipVolume DESC;
 
--- 6. CUBE / GROUPING SETS: Multi-Grain Subtotal Exploration
+-- 1.5 PIVOT: Hourly Demand Cross-Tabulation (Weekday vs Weekend)
 SELECT 
-        d.Year,
-        l.District,
-        c.CrimeCategoryGroup,
-        COUNT(f.IncidentKey) AS IncidentCount,
-        SUM(f.ArrestCount) AS ArrestCount
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimDate d ON f.DateKey = d.DateKey
-    JOIN dw.DimLocation l ON f.LocationKey = l.LocationKey
-    JOIN dw.DimCrimeType c ON f.CrimeTypeKey = c.CrimeTypeKey
-    WHERE l.District IN ('001', '011') AND d.Year = 2024
-    GROUP BY GROUPING SETS (
-        (d.Year, l.District, c.CrimeCategoryGroup),
-        (d.Year, l.District),
-        (d.Year, c.CrimeCategoryGroup),
-        (d.Year),
-        ()
-    )
-    ORDER BY d.Year NULLS LAST, l.District NULLS LAST, c.CrimeCategoryGroup NULLS LAST;;
+    t.Hour,
+    SUM(CASE WHEN d.IsWeekend = 0 THEN f.Ridership ELSE 0 END) AS WeekdayRidership,
+    SUM(CASE WHEN d.IsWeekend = 1 THEN f.Ridership ELSE 0 END) AS WeekendRidership,
+    ROUND(
+        SUM(CASE WHEN d.IsWeekend = 0 THEN f.Ridership ELSE 0 END) / 
+        NULLIF(SUM(CASE WHEN d.IsWeekend = 1 THEN f.Ridership ELSE 0 END), 0), 2
+    ) AS WeekdayToWeekendRatio
+FROM dw.FactHourlyRidership f
+JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
+JOIN dw.DimDate d ON f.DateKey = d.DateKey
+GROUP BY t.Hour
+ORDER BY t.Hour;
+
+-- 1.6 CUBE & GROUPING SETS: Multi-Dimensional Aggregation across Borough, Year, and Payment Method
+SELECT 
+    d.Year,
+    b.BoroughName,
+    p.PaymentMethod,
+    GROUPING(d.Year) AS grp_year,
+    GROUPING(b.BoroughName) AS grp_borough,
+    GROUPING(p.PaymentMethod) AS grp_payment,
+    SUM(f.Ridership) AS TotalRidership,
+    SUM(f.Transfers) AS TotalTransfers
+FROM dw.FactHourlyRidership f
+JOIN dw.DimDate d ON f.DateKey = d.DateKey
+JOIN dw.DimStation s ON f.StationKey = s.StationKey
+JOIN dw.DimBorough b ON s.BoroughKey = b.BoroughKey
+JOIN dw.DimPaymentMethod p ON f.PaymentMethodKey = p.PaymentMethodKey
+GROUP BY GROUPING SETS (
+    (d.Year, b.BoroughName, p.PaymentMethod),
+    (d.Year, b.BoroughName),
+    (d.Year),
+    ()
+)
+ORDER BY grp_year, grp_borough, grp_payment, TotalRidership DESC;
+
+
+-- ====================================================================
+-- SECTION 2: TEN MANDATORY TRANSPORTATION BUSINESS QUESTIONS
+-- ====================================================================
 
 -- --------------------------------------------------------------------
--- 10 MANDATORY BUSINESS QUESTIONS (FROM SPECIFICATION)
+-- Business Question 1: What is the overall ridership trend from 2020 to 2024?
+-- Interpretation: Tracks the macro recovery curve of the NYC transit system from COVID lows.
 -- --------------------------------------------------------------------
-
--- BQ1: Incident Volume Analysis
 SELECT 
-        'Temporal Volumes' AS MetricLevel,
-        (SELECT COUNT(DISTINCT DateKey) FROM dw.FactCrimeIncident) AS TotalDays,
-        (SELECT ROUND(AVG(cnt), 2) FROM (SELECT COUNT(*) AS cnt FROM dw.FactCrimeIncident GROUP BY DateKey) d) AS AvgDailyIncidents,
-        (SELECT ROUND(AVG(cnt), 2) FROM (SELECT COUNT(*) AS cnt FROM dw.FactCrimeIncident GROUP BY DateKey, TimeKey) h) AS AvgHourlyIncidents,
-        (SELECT MAX(cnt) FROM (SELECT COUNT(*) AS cnt FROM dw.FactCrimeIncident GROUP BY DateKey) d) AS MaxDayIncidents,
-        (SELECT MIN(cnt) FROM (SELECT COUNT(*) AS cnt FROM dw.FactCrimeIncident GROUP BY DateKey) d) AS MinDayIncidents;;
+    d.Year,
+    COUNT(DISTINCT d.FullDate) AS DaysAnalyzed,
+    SUM(f.Ridership) AS TotalAnnualRidership,
+    ROUND(AVG(f.Ridership), 2) AS AvgRidershipPerEvent,
+    ROUND(
+        (SUM(f.Ridership) - LAG(SUM(f.Ridership)) OVER(ORDER BY d.Year)) /
+        NULLIF(LAG(SUM(f.Ridership)) OVER(ORDER BY d.Year), 0) * 100, 2
+    ) AS YoYGrowthRatePct
+FROM dw.FactHourlyRidership f
+JOIN dw.DimDate d ON f.DateKey = d.DateKey
+GROUP BY d.Year
+ORDER BY d.Year;
 
--- BQ2: Most Common Primary Crime Types
+-- --------------------------------------------------------------------
+-- Business Question 2: Which stations have the highest passenger ridership?
+-- Interpretation: Identifies critical hub nodes requiring high maintenance and transit capacity.
+-- --------------------------------------------------------------------
 SELECT 
-        c.PrimaryType,
-        c.CrimeCategoryGroup,
-        COUNT(f.IncidentKey) AS TotalCount,
-        ROUND((COUNT(f.IncidentKey)::NUMERIC / 497919.0) * 100.0, 2) AS PctShare,
-        SUM(f.ArrestCount) AS Arrests,
-        ROUND((SUM(f.ArrestCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS ArrestRate
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimCrimeType c ON f.CrimeTypeKey = c.CrimeTypeKey
-    GROUP BY c.PrimaryType, c.CrimeCategoryGroup
-    ORDER BY TotalCount DESC
-    LIMIT 10;;
+    s.StationComplexID,
+    s.StationComplex,
+    b.BoroughName,
+    SUM(f.Ridership) AS TotalRidership,
+    ROUND(SUM(f.Ridership) / SUM(SUM(f.Ridership)) OVER() * 100, 2) AS SystemSharePct,
+    DENSE_RANK() OVER(ORDER BY SUM(f.Ridership) DESC) AS RidershipRank
+FROM dw.FactHourlyRidership f
+JOIN dw.DimStation s ON f.StationKey = s.StationKey
+JOIN dw.DimBorough b ON s.BoroughKey = b.BoroughKey
+GROUP BY s.StationComplexID, s.StationComplex, b.BoroughName
+ORDER BY TotalRidership DESC
+LIMIT 10;
 
--- BQ3: Districts and Community Areas with Highest Incident Volume
+-- --------------------------------------------------------------------
+-- Business Question 3: Which stations have the lowest passenger ridership?
+-- Interpretation: Highlights low-volume peripheral or terminal stations.
+-- --------------------------------------------------------------------
 SELECT 
-        l.District,
-        COUNT(f.IncidentKey) AS TotalIncidents,
-        SUM(f.ArrestCount) AS Arrests,
-        ROUND((SUM(f.ArrestCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS ArrestRate,
-        SUM(f.DomesticCount) AS DomesticCount
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimLocation l ON f.LocationKey = l.LocationKey
-    GROUP BY l.District
-    ORDER BY TotalIncidents DESC
-    LIMIT 5;;
+    s.StationComplexID,
+    s.StationComplex,
+    b.BoroughName,
+    SUM(f.Ridership) AS TotalRidership,
+    ROUND(AVG(f.Ridership), 2) AS AvgHourlyEntries
+FROM dw.FactHourlyRidership f
+JOIN dw.DimStation s ON f.StationKey = s.StationKey
+JOIN dw.DimBorough b ON s.BoroughKey = b.BoroughKey
+WHERE s.StationKey <> -1
+GROUP BY s.StationComplexID, s.StationComplex, b.BoroughName
+HAVING SUM(f.Ridership) > 0
+ORDER BY TotalRidership ASC
+LIMIT 10;
 
+-- --------------------------------------------------------------------
+-- Business Question 4: Which borough has the highest passenger demand?
+-- Interpretation: Reveals geographical concentration of subway usage across NYC.
+-- --------------------------------------------------------------------
 SELECT 
-        l.CommunityArea,
-        COUNT(f.IncidentKey) AS TotalIncidents,
-        SUM(f.ArrestCount) AS Arrests,
-        ROUND((SUM(f.ArrestCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS ArrestRate
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimLocation l ON f.LocationKey = l.LocationKey
-    WHERE l.CommunityArea > 0
-    GROUP BY l.CommunityArea
-    ORDER BY TotalIncidents DESC
-    LIMIT 5;;
+    b.BoroughName,
+    COUNT(DISTINCT s.StationComplexID) AS StationCount,
+    SUM(f.Ridership) AS TotalBoroughRidership,
+    ROUND(SUM(f.Ridership) / SUM(SUM(f.Ridership)) OVER() * 100, 2) AS BoroughSharePct,
+    ROUND(SUM(f.Ridership) / NULLIF(COUNT(DISTINCT s.StationComplexID), 0), 2) AS RidershipPerStation
+FROM dw.FactHourlyRidership f
+JOIN dw.DimStation s ON f.StationKey = s.StationKey
+JOIN dw.DimBorough b ON s.BoroughKey = b.BoroughKey
+WHERE b.BoroughKey <> -1
+GROUP BY b.BoroughName
+ORDER BY TotalBoroughRidership DESC;
 
--- BQ4: Incident Breakdown by Location Description
+-- --------------------------------------------------------------------
+-- Business Question 5: What are the busiest hours of the day?
+-- Interpretation: Detects peak morning and evening rush hour congestion windows.
+-- --------------------------------------------------------------------
 SELECT 
-        l.LocationGroup,
-        l.LocationDescription,
-        COUNT(f.IncidentKey) AS IncidentVolume,
-        ROUND((COUNT(f.IncidentKey)::NUMERIC / 497919.0) * 100.0, 2) AS PctShare,
-        SUM(f.ArrestCount) AS Arrests,
-        ROUND((SUM(f.ArrestCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS ArrestRate
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimLocation l ON f.LocationKey = l.LocationKey
-    GROUP BY l.LocationGroup, l.LocationDescription
-    ORDER BY IncidentVolume DESC
-    LIMIT 10;;
+    t.Hour,
+    t.TimePeriod,
+    t.IsPeakHour,
+    SUM(f.Ridership) AS TotalHourlyRidership,
+    ROUND(SUM(f.Ridership) / SUM(SUM(f.Ridership)) OVER() * 100, 2) AS HourlySharePct,
+    RANK() OVER(ORDER BY SUM(f.Ridership) DESC) AS HourRank
+FROM dw.FactHourlyRidership f
+JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
+GROUP BY t.Hour, t.TimePeriod, t.IsPeakHour
+ORDER BY t.Hour ASC;
 
--- BQ5: Arrest vs. Non-Arrest Pattern Comparison
+-- --------------------------------------------------------------------
+-- Business Question 6: How does weekday ridership compare with weekend ridership?
+-- Interpretation: Quantifies commuter elasticity vs leisure mobility patterns.
+-- --------------------------------------------------------------------
 SELECT 
-        ctx.ArrestDescription,
-        COUNT(f.IncidentKey) AS IncidentCount,
-        ROUND((COUNT(f.IncidentKey)::NUMERIC / 497919.0) * 100.0, 2) AS PctShare,
-        SUM(f.DomesticCount) AS DomesticIncidents,
-        ROUND((SUM(f.DomesticCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS DomesticPct,
-        SUM(f.NightCount) AS NightIncidents,
-        ROUND((SUM(f.NightCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS NightPct
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimIncidentContext ctx ON f.ContextKey = ctx.ContextKey
-    GROUP BY ctx.ArrestDescription;;
+    CASE WHEN d.IsWeekend = 1 THEN 'Weekend' ELSE 'Weekday' END AS DayCategory,
+    COUNT(DISTINCT d.FullDate) AS DistinctDays,
+    SUM(f.Ridership) AS TotalRidership,
+    ROUND(SUM(f.Ridership) / NULLIF(COUNT(DISTINCT d.FullDate), 0), 2) AS AvgDailyRidership,
+    ROUND(SUM(f.Transfers) / NULLIF(SUM(f.Ridership), 0) * 100, 2) AS TransferRatePct
+FROM dw.FactHourlyRidership f
+JOIN dw.DimDate d ON f.DateKey = d.DateKey
+GROUP BY d.IsWeekend;
 
--- BQ6: Domestic vs. Non-Domestic Incident Comparison
+-- --------------------------------------------------------------------
+-- Business Question 7: How does ridership change by month and season?
+-- Interpretation: Assesses seasonal variability in urban transit utilization.
+-- --------------------------------------------------------------------
 SELECT 
-        ctx.DomesticDescription,
-        COUNT(f.IncidentKey) AS TotalCount,
-        ROUND((COUNT(f.IncidentKey)::NUMERIC / 497919.0) * 100.0, 2) AS PctShare,
-        SUM(f.ArrestCount) AS ArrestCount,
-        ROUND((SUM(f.ArrestCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS ArrestRate,
-        SUM(f.NightCount) AS NightIncidents,
-        ROUND((SUM(f.NightCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS NightPct
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimIncidentContext ctx ON f.ContextKey = ctx.ContextKey
-    GROUP BY ctx.DomesticDescription;;
+    d.Month,
+    d.MonthName,
+    CASE 
+        WHEN d.Month IN (12, 1, 2) THEN 'Winter'
+        WHEN d.Month IN (3, 4, 5) THEN 'Spring'
+        WHEN d.Month IN (6, 7, 8) THEN 'Summer'
+        ELSE 'Fall'
+    END AS Season,
+    SUM(f.Ridership) AS TotalRidership,
+    ROUND(AVG(f.Ridership), 2) AS AvgPerEvent
+FROM dw.FactHourlyRidership f
+JOIN dw.DimDate d ON f.DateKey = d.DateKey
+GROUP BY d.Month, d.MonthName
+ORDER BY d.Month;
 
--- BQ7: Peak Incident Operational TimeBands
+-- --------------------------------------------------------------------
+-- Business Question 8: How has OMNY adoption changed compared with MetroCard?
+-- Interpretation: Measures modernization of fare collection media over 2020-2024.
+-- --------------------------------------------------------------------
 SELECT 
-        t.TimeBand,
-        COUNT(f.IncidentKey) AS Incidents,
-        ROUND((COUNT(f.IncidentKey)::NUMERIC / 497919.0) * 100.0, 2) AS PctShare,
-        SUM(f.ArrestCount) AS Arrests,
-        ROUND((SUM(f.ArrestCount)::NUMERIC / COUNT(f.IncidentKey)::NUMERIC) * 100.0, 2) AS ArrestRate
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
-    GROUP BY t.TimeBand
-    ORDER BY Incidents DESC;;
+    d.Year,
+    SUM(CASE WHEN p.PaymentMethod = 'OMNY' THEN f.Ridership ELSE 0 END) AS OMNYRidership,
+    SUM(CASE WHEN p.PaymentMethod = 'MetroCard' THEN f.Ridership ELSE 0 END) AS MetroCardRidership,
+    ROUND(
+        SUM(CASE WHEN p.PaymentMethod = 'OMNY' THEN f.Ridership ELSE 0 END) /
+        NULLIF(SUM(f.Ridership), 0) * 100, 2
+    ) AS OMNYSharePct,
+    ROUND(
+        SUM(CASE WHEN p.PaymentMethod = 'MetroCard' THEN f.Ridership ELSE 0 END) /
+        NULLIF(SUM(f.Ridership), 0) * 100, 2
+    ) AS MetroCardSharePct
+FROM dw.FactHourlyRidership f
+JOIN dw.DimDate d ON f.DateKey = d.DateKey
+JOIN dw.DimPaymentMethod p ON f.PaymentMethodKey = p.PaymentMethodKey
+GROUP BY d.Year
+ORDER BY d.Year;
 
--- BQ8: Spatio-Temporal Crime Concentrations (District x TimeBand)
+-- --------------------------------------------------------------------
+-- Business Question 9: Which fare categories contribute most to passenger ridership?
+-- Interpretation: Analyzes revenue driver categories (Full Fare, Seniors, Students, Fair Fares).
+-- --------------------------------------------------------------------
 SELECT 
-        l.District,
-        t.TimeBand,
-        COUNT(f.IncidentKey) AS IncidentVolume,
-        SUM(f.ArrestCount) AS Arrests
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimLocation l ON f.LocationKey = l.LocationKey
-    JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
-    GROUP BY l.District, t.TimeBand
-    ORDER BY IncidentVolume DESC
-    LIMIT 10;;
+    fc.FareClassCategory,
+    SUM(f.Ridership) AS CategoryRidership,
+    ROUND(SUM(f.Ridership) / SUM(SUM(f.Ridership)) OVER() * 100, 2) AS FareSharePct,
+    ROUND(SUM(f.Transfers) / NULLIF(SUM(f.Ridership), 0) * 100, 2) AS TransferPct
+FROM dw.FactHourlyRidership f
+JOIN dw.DimFareCategory fc ON f.FareCategoryKey = fc.FareCategoryKey
+GROUP BY fc.FareClassCategory
+ORDER BY CategoryRidership DESC;
 
--- BQ9: Frequent Combinations of Incident Characteristics
+-- --------------------------------------------------------------------
+-- Business Question 10: Which station complexes experience the highest peak-hour demand?
+-- Interpretation: Identifies extreme surge pressure points during rush hours.
+-- --------------------------------------------------------------------
 SELECT 
-        c.CrimeCategoryGroup,
-        l.LocationGroup,
-        t.TimeBand,
-        ctx.ArrestDescription,
-        COUNT(f.IncidentKey) AS PatternCount,
-        ROUND((COUNT(f.IncidentKey)::NUMERIC / 497919.0) * 100.0, 2) AS PctOfTotal
-    FROM dw.FactCrimeIncident f
-    JOIN dw.DimCrimeType c ON f.CrimeTypeKey = c.CrimeTypeKey
-    JOIN dw.DimLocation l ON f.LocationKey = l.LocationKey
-    JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
-    JOIN dw.DimIncidentContext ctx ON f.ContextKey = ctx.ContextKey
-    GROUP BY c.CrimeCategoryGroup, l.LocationGroup, t.TimeBand, ctx.ArrestDescription
-    ORDER BY PatternCount DESC
-    LIMIT 10;;
-
--- BQ10: Daily Area Incident Prediction Target Profile
-SELECT 
-        'Regression Target (AreaDailyIncidentCount)' AS ModelProblem,
-        COUNT(*) AS TotalSampleObservations,
-        ROUND(AVG(TotalIncidentCount), 2) AS MeanDailyIncidents,
-        MIN(TotalIncidentCount) AS MinIncidents,
-        MAX(TotalIncidentCount) AS MaxIncidents,
-        ROUND(STDDEV(TotalIncidentCount), 2) AS StdDevIncidents
-    FROM dw.FactAreaDailyPublicSafety;;
-
+    s.StationComplexID,
+    s.StationComplex,
+    b.BoroughName,
+    SUM(f.Ridership) AS PeakHourRidership,
+    ROUND(AVG(f.Ridership), 2) AS AvgPeakHourlyRidership
+FROM dw.FactHourlyRidership f
+JOIN dw.DimStation s ON f.StationKey = s.StationKey
+JOIN dw.DimBorough b ON s.BoroughKey = b.BoroughKey
+JOIN dw.DimTime t ON f.TimeKey = t.TimeKey
+WHERE t.IsPeakHour = 1
+GROUP BY s.StationComplexID, s.StationComplex, b.BoroughName
+ORDER BY PeakHourRidership DESC
+LIMIT 10;

@@ -1,24 +1,5 @@
-Metric,Value
-Total Raw Records,497919
-Total Attributes,21
-Exact Row Duplicates,0
-Duplicate IDs,0
-Shared Case Numbers,51
-Invalid/Unparseable Timestamps,0
-Date Range Min,2024-01-01 00:00:00
-Date Range Max,2025-12-31 23:58:00
-Out-of-Scope Dates (<2024 or >2025),0
-Missing Latitude/Longitude,4904
-"Coordinates (0,0)",0
-Coordinates Out of Chicago Bounds,0
-Missing District,0
-Missing Ward,1
-Missing Community Area,16
-Missing Location Description,2424
-Missing FBI Code,0
-Unique Primary Crime Types,31
-Unique Location Descriptions,134
-Total Arrests Recorded,74379
-Overall Arrest Rate (%),14.94
-Total Domestic Incidents,93093
-Overall Domestic Rate (%),18.7
+attribute,unique_values,most_frequent_value,frequency,pct_of_total
+borough,5,Brooklyn,49112,35.08
+payment_method,2,metrocard,117709,84.08
+fare_class_category,12,Metrocard - Full Fare,21987,15.71
+transit_mode,3,subway,139048,99.32

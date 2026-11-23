@@ -1,0 +1,7 @@
+BoroughKey,BoroughName,batch_id
+-1,Unknown,SYSTEM_INIT
+0,Manhattan,INITIAL_LOAD
+1,Brooklyn,INITIAL_LOAD
+2,Queens,INITIAL_LOAD
+3,Bronx,INITIAL_LOAD
+4,Staten Island,INITIAL_LOAD

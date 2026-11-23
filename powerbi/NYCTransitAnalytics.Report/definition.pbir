@@ -2,7 +2,7 @@
   "version": "1.0",
   "datasetReference": {
     "byPath": {
-      "path": "../ChicagoCrimeAnalytics.SemanticModel"
+      "path": "../NYCTransitAnalytics.SemanticModel"
     },
     "byConnection": null
   }

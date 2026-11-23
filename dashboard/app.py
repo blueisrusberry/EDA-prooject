@@ -1,360 +1,662 @@
 """
-Chicago Crime Incident and Public Safety Analytics Dashboard
-Interactive BI Application matching the 4-Page Power BI Architecture:
-- Page 1: Executive Public Safety Overview
-- Page 2: Crime Type & Offense Analytics
-- Page 3: Geographic & Spatial Hotspots
-- Page 4: Temporal & Diurnal Heatmap
+NYC TRANSIT INTELLIGENCE
+MTA Subway Hourly Ridership Data Warehouse & Passenger Demand Analytics (2020-2024)
+Professional Multi-Page Urban Mobility Analytics Dashboard
 """
 
 import os
-import psycopg2
+import sys
+import datetime
 import pandas as pd
 import numpy as np
+import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
-import streamlit as st
+from dotenv import load_dotenv
 
-# Configure Page
+load_dotenv()
+
+# =============================================================================
+# STREAMLIT CONFIGURATION & CUSTOM STYLING
+# =============================================================================
 st.set_page_config(
-    page_title="Chicago Crime & Public Safety BI Dashboard",
-    page_icon="🛡️",
+    page_title="NYC Transit Intelligence | MTA Subway DW",
+    page_icon="🚇",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# Custom Styling
-st.markdown("""
+CUSTOM_CSS = """
 <style>
-    .metric-card {
-        background-color: #f8f9fa;
-        border-radius: 8px;
-        padding: 15px;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-        border-left: 5px solid #2b5c8f;
+    /* Dark Navy & Sleek Urban Mobility Theme */
+    .stApp {
+        background-color: #0d1322;
+        color: #e0e6ed;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     }
-    .metric-value {
+    
+    /* Top Header Bar */
+    .main-header {
+        background: linear-gradient(135deg, #101c36 0%, #172a4d 100%);
+        border: 1px solid #1f365d;
+        border-radius: 12px;
+        padding: 22px 28px;
+        margin-bottom: 24px;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+    }
+    .main-header h1 {
+        color: #ffffff;
         font-size: 26px;
-        font-weight: bold;
-        color: #1f2937;
+        font-weight: 700;
+        letter-spacing: -0.5px;
+        margin: 0;
+        display: flex;
+        align-items: center;
+        gap: 12px;
     }
-    .metric-label {
-        font-size: 13px;
-        color: #6b7280;
+    .main-header p {
+        color: #8da4c4;
+        font-size: 14px;
+        margin-top: 6px;
+        margin-bottom: 0;
+    }
+
+    /* KPI Cards */
+    .kpi-container {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 16px;
+        margin-bottom: 24px;
+    }
+    .kpi-card {
+        background-color: #14223d;
+        border: 1px solid #20355c;
+        border-radius: 10px;
+        padding: 16px 20px;
+        box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+        transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+    .kpi-card:hover {
+        transform: translateY(-2px);
+        border-color: #00b4d8;
+    }
+    .kpi-label {
+        font-size: 12px;
+        color: #8da4c4;
         text-transform: uppercase;
+        letter-spacing: 0.8px;
         font-weight: 600;
+        margin-bottom: 6px;
+    }
+    .kpi-value {
+        font-size: 24px;
+        color: #00b4d8;
+        font-weight: 700;
+        margin-bottom: 4px;
+    }
+    .kpi-subtext {
+        font-size: 11px;
+        color: #728ba8;
+    }
+    .kpi-badge-orange {
+        background-color: rgba(247, 127, 0, 0.2);
+        color: #f77f00;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-weight: 600;
+        font-size: 11px;
+    }
+
+    /* Plotly Card Surface */
+    .chart-card {
+        background-color: #14223d;
+        border: 1px solid #1f365d;
+        border-radius: 10px;
+        padding: 18px;
+        margin-bottom: 20px;
+    }
+
+    /* Sidebar Navigation */
+    section[data-testid="stSidebar"] {
+        background-color: #090e1a !important;
+        border-right: 1px solid #172540;
+    }
+    section[data-testid="stSidebar"] .stRadio label {
+        color: #cbd5e1 !important;
+        font-size: 14px;
+        font-weight: 500;
     }
 </style>
-""", unsafe_allow_html=True)
+"""
+st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
-@st.cache_data(show_spinner="Loading data from certified Analytical Mart...")
-def load_data():
+# =============================================================================
+# DATA ACCESS & CACHING LAYER
+# =============================================================================
+@st.cache_data(ttl=3600)
+def load_transit_data():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    # Try PostgreSQL first
-    try:
-        conn = psycopg2.connect(host='localhost', port=5432, user='postgres', password='root', dbname='chicago_crime_dw', connect_timeout=3)
-        sql = """
-        SELECT 
-            year, quarter, month, monthname, dayname, dayofweek, isweekend,
-            hour, timeband, crimecategorygroup, primarytype,
-            district, communityarea, locationgroup,
-            arrestflag, domesticflag, isnightincident, incidentcount
-        FROM mart.PublicSafetyAnalyticsMart;
-        """
-        cur = conn.cursor()
-        cur.execute(sql)
-        cols = [desc[0].lower() for desc in cur.description]
-        df = pd.DataFrame(cur.fetchall(), columns=cols)
-        cur.close()
-        conn.close()
-        return df
-    except Exception as e:
+    export_dir = os.path.join(base_dir, "outputs", "powerbi_exports")
+    curated_parquet = os.path.join(base_dir, "data", "curated", "mta_ridership_curated.parquet")
+    
+    # Check for exported warehouse tables
+    fact_hourly_path = os.path.join(export_dir, "fact_hourly_ridership.csv")
+    dim_station_path = os.path.join(export_dir, "dim_station.csv")
+    dim_date_path = os.path.join(export_dir, "dim_date.csv")
+    dim_time_path = os.path.join(export_dir, "dim_time.csv")
+    dim_borough_path = os.path.join(export_dir, "dim_borough.csv")
+    dim_payment_path = os.path.join(export_dir, "dim_payment_method.csv")
+    dim_fare_path = os.path.join(export_dir, "dim_fare_category.csv")
+
+    if os.path.exists(fact_hourly_path):
+        fact_hourly = pd.read_csv(fact_hourly_path)
+        dim_station = pd.read_csv(dim_station_path)
+        dim_date = pd.read_csv(dim_date_path)
+        dim_time = pd.read_csv(dim_time_path)
+        dim_borough = pd.read_csv(dim_borough_path)
+        dim_payment = pd.read_csv(dim_payment_path)
+        dim_fare = pd.read_csv(dim_fare_path)
+
+        # Build denormalized analytical view for fast filtering
+        merged = fact_hourly.merge(dim_date, on="DateKey", how="left")
+        merged = merged.merge(dim_time, on="TimeKey", how="left")
+        merged = merged.merge(dim_station, on="StationKey", how="left")
+        merged = merged.merge(dim_borough, on="BoroughKey", how="left")
+        merged = merged.merge(dim_payment, on="PaymentMethodKey", how="left")
+        merged = merged.merge(dim_fare, on="FareCategoryKey", how="left")
+        return merged
+    elif os.path.exists(curated_parquet):
+        return pd.read_parquet(curated_parquet)
+    else:
         # Fallback to curated CSV
-        csv_path = os.path.join(base_dir, "data", "curated", "crimes_curated.csv")
-        cols = [
-            "year", "quarter", "month", "day_name", "day_of_week", "is_weekend",
-            "hour", "time_band", "crime_category_group", "primary_type",
-            "district", "community_area", "location_group",
-            "arrest_flag", "domestic_flag", "is_night_incident"
-        ]
-        df = pd.read_csv(csv_path, usecols=cols, low_memory=False)
-        df.columns = [c.replace("_", "") for c in df.columns]
-        df["incidentcount"] = 1
-        return df
+        csv_path = os.path.join(base_dir, "data", "curated", "mta_ridership_curated.csv")
+        return pd.read_csv(csv_path)
 
-df_all = load_data()
-
-# ==========================================
-# SIDEBAR FILTERS (SLICERS)
-# ==========================================
-st.sidebar.image("https://upload.wikimedia.org/wikipedia/commons/9/9b/Flag_of_Chicago%2C_Illinois.svg", width=120)
-st.sidebar.title("Dashboard Slicers")
-
-# Year filter
-selected_years = st.sidebar.multiselect("Incident Year", options=[2024, 2025], default=[2024, 2025])
-if not selected_years:
-    selected_years = [2024, 2025]
-
-# Quarter filter
-all_quarters = sorted(df_all["quarter"].unique())
-selected_quarters = st.sidebar.multiselect("Quarter", options=all_quarters, default=all_quarters)
-
-# Weekend filter
-period_options = {"All Days": [0, 1], "Weekdays Only (Mon-Fri)": [0], "Weekends Only (Sat-Sun)": [1]}
-selected_period_label = st.sidebar.radio("Day of Week Period", options=list(period_options.keys()))
-selected_weekends = period_options[selected_period_label]
-
-# Crime Category filter
-all_categories = sorted(df_all["crimecategorygroup"].unique())
-selected_categories = st.sidebar.multiselect("Crime Category", options=all_categories, default=all_categories)
-
-# TimeBand filter
-all_timebands = ["Morning", "Afternoon", "Evening", "Night"]
-selected_timebands = st.sidebar.multiselect("Operational TimeBand", options=all_timebands, default=all_timebands)
-
-# Apply filters
-mask = (
-    df_all["year"].isin(selected_years) &
-    df_all["quarter"].isin(selected_quarters) &
-    df_all["isweekend"].isin(selected_weekends) &
-    df_all["crimecategorygroup"].isin(selected_categories) &
-    df_all["timeband"].isin(selected_timebands)
-)
-df = df_all[mask]
-
-# ==========================================
-# TOP KPI METRICS BAR
-# ==========================================
-st.title("🛡️ City of Chicago Public Safety Analytics Platform")
-st.markdown("**Batch Data Warehouse & Business Intelligence Dashboard** | *Scope: 2024–2025 Reported Incidents*")
-
-total_incidents = len(df)
-total_arrests = int(df["arrestflag"].sum())
-arrest_rate = (total_arrests / total_incidents * 100) if total_incidents > 0 else 0.0
-total_domestic = int(df["domesticflag"].sum())
-domestic_rate = (total_domestic / total_incidents * 100) if total_incidents > 0 else 0.0
-total_night = int(df["isnightincident"].sum())
-night_rate = (total_night / total_incidents * 100) if total_incidents > 0 else 0.0
-
-col1, col2, col3, col4, col5 = st.columns(5)
-col1.metric("Total Incidents", f"{total_incidents:,}")
-col2.metric("Recorded Arrests", f"{total_arrests:,}", f"{arrest_rate:.1f}% Clearance", delta_color="off")
-col3.metric("Domestic Violence", f"{total_domestic:,}", f"{domestic_rate:.1f}% Share", delta_color="off")
-col4.metric("Night Incidents", f"{total_night:,}", f"{night_rate:.1f}% Share", delta_color="off")
-col5.metric("Distinct Offenses", f"{df['primarytype'].nunique():,}")
-
-st.markdown("---")
-
-# ==========================================
-# MULTI-PAGE TABS
-# ==========================================
-tab1, tab2, tab3, tab4 = st.tabs([
-    "📊 Page 1: Executive Overview",
-    "⚖️ Page 2: Crime Type Analytics",
-    "📍 Page 3: Geographic Hotspots",
-    "🕒 Page 4: Temporal & Diurnal Heatmap"
-])
-
-# ------------------------------------------
-# TAB 1: EXECUTIVE OVERVIEW
-# ------------------------------------------
-with tab1:
-    st.subheader("Executive Public Safety Trends and Macro Patterns")
-    row1_col1, row1_col2 = st.columns([7, 5])
+@st.cache_data(ttl=3600)
+def load_ml_metrics():
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    reg_path = os.path.join(base_dir, "outputs", "results", "regression_metrics.csv")
+    clust_path = os.path.join(base_dir, "outputs", "results", "clustering_metrics.csv")
+    assoc_path = os.path.join(base_dir, "outputs", "tables", "association_rules_table.csv")
     
-    with row1_col1:
-        # Monthly Trend Chart
-        monthly_df = df.groupby(["year", "month"]).agg(
-            Incidents=("incidentcount", "sum"),
-            Arrests=("arrestflag", "sum")
-        ).reset_index()
-        monthly_df["YearMonth"] = monthly_df["year"].astype(str) + "-" + monthly_df["month"].astype(str).str.zfill(2)
-        monthly_df["ArrestRate"] = (monthly_df["Arrests"] / monthly_df["Incidents"] * 100).round(2)
-        
-        fig_monthly = go.Figure()
-        fig_monthly.add_trace(go.Bar(
-            x=monthly_df["YearMonth"],
-            y=monthly_df["Incidents"],
-            name="Monthly Incidents",
-            marker_color="#2b5c8f"
-        ))
-        fig_monthly.add_trace(go.Scatter(
-            x=monthly_df["YearMonth"],
-            y=monthly_df["ArrestRate"],
-            name="Arrest Rate (%)",
-            yaxis="y2",
-            mode="lines+markers",
-            line=dict(color="#d62728", width=2.5)
-        ))
-        fig_monthly.update_layout(
-            title="Monthly Incident Volume vs. Arrest Clearance Rate",
-            yaxis=dict(title="Total Incidents"),
-            yaxis2=dict(title="Arrest Rate (%)", overlaying="y", side="right", range=[0, 30]),
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-            height=380
-        )
-        st.plotly_chart(fig_monthly, use_container_width=True)
+    reg_df = pd.read_csv(reg_path) if os.path.exists(reg_path) else pd.DataFrame()
+    clust_df = pd.read_csv(clust_path) if os.path.exists(clust_path) else pd.DataFrame()
+    assoc_df = pd.read_csv(assoc_path) if os.path.exists(assoc_path) else pd.DataFrame()
+    return reg_df, clust_df, assoc_df
 
-    with row1_col2:
-        # Donut Chart by Crime Category Group
-        cat_df = df["crimecategorygroup"].value_counts().reset_index()
-        cat_df.columns = ["Category", "Count"]
-        fig_donut = px.pie(
-            cat_df, values="Count", names="Category", hole=0.45,
-            title="Incident Distribution by Offense Category",
-            color_discrete_sequence=px.colors.qualitative.Safe
-        )
-        fig_donut.update_layout(height=380)
-        st.plotly_chart(fig_donut, use_container_width=True)
+df_master = load_transit_data()
+reg_metrics, cluster_data, assoc_rules = load_ml_metrics()
 
-    row2_col1, row2_col2 = st.columns(2)
-    with row2_col1:
-        tb_df = df.groupby("timeband").agg(
-            Incidents=("incidentcount", "sum"),
-            Arrests=("arrestflag", "sum")
-        ).reset_index()
-        tb_df["ArrestRate"] = (tb_df["Arrests"] / tb_df["Incidents"] * 100).round(2)
-        fig_tb = px.bar(
-            tb_df, x="timeband", y="Incidents", color="timeband",
-            category_orders={"timeband": ["Morning", "Afternoon", "Evening", "Night"]},
-            title="Incident Volume Across Operational TimeBands",
-            color_discrete_sequence=px.colors.sequential.Blues_r
-        )
-        fig_tb.update_layout(height=340, showlegend=False)
-        st.plotly_chart(fig_tb, use_container_width=True)
+# Normalize common column names
+col_mapping = {
+    "Ridership": "ridership",
+    "Transfers": "transfers",
+    "Year": "year",
+    "Quarter": "quarter",
+    "Month": "month",
+    "MonthName": "month_name",
+    "DayName": "day_name",
+    "DayOfWeek": "day_of_week",
+    "Hour": "hour",
+    "IsWeekend": "is_weekend",
+    "IsPeakHour": "is_peak_hour",
+    "TimePeriod": "time_period",
+    "BoroughName": "borough",
+    "StationComplex": "station_complex",
+    "StationComplexID": "station_complex_id",
+    "PaymentMethod": "payment_method",
+    "FareClassCategory": "fare_class_category",
+    "Latitude": "latitude",
+    "Longitude": "longitude"
+}
+for old_c, new_c in col_mapping.items():
+    if old_c in df_master.columns and new_c not in df_master.columns:
+        df_master[new_c] = df_master[old_c]
 
-    with row2_col2:
-        weekend_summary = df.groupby("dayname").agg(
-            Incidents=("incidentcount", "sum")
-        ).reindex(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]).reset_index()
-        fig_days = px.bar(
-            weekend_summary, x="dayname", y="Incidents",
-            title="Incident Volume by Day of Week",
-            color_discrete_sequence=["#1f77b4"]
-        )
-        fig_days.update_layout(height=340)
-        st.plotly_chart(fig_days, use_container_width=True)
-
-# ------------------------------------------
-# TAB 2: CRIME TYPE ANALYTICS
-# ------------------------------------------
-with tab2:
-    st.subheader("Offense Classification and Clearance Disparity")
+# =============================================================================
+# SIDEBAR NAVIGATION & GLOBAL FILTERS
+# =============================================================================
+with st.sidebar:
+    st.markdown("### 🚇 NYC Transit Intelligence")
+    st.markdown("<span style='color:#00b4d8; font-size:12px; font-weight:600;'>MTA Subway Data Warehouse</span>", unsafe_allow_html=True)
+    st.markdown("---")
     
-    col_pt1, col_pt2 = st.columns([7, 5])
-    with col_pt1:
-        top15_pt = df["primarytype"].value_counts().head(15).reset_index()
-        top15_pt.columns = ["PrimaryType", "Count"]
-        fig_top_pt = px.bar(
-            top15_pt, x="Count", y="PrimaryType", orientation="h",
-            title="Top 15 Primary Offenses by Volume",
-            color="Count", color_continuous_scale="Blues"
-        )
-        fig_top_pt.update_layout(yaxis=dict(autorange="reversed"), height=450)
-        st.plotly_chart(fig_top_pt, use_container_width=True)
+    pages = [
+        "1. Transit Overview",
+        "2. Passenger Demand",
+        "3. Station Intelligence",
+        "4. Borough Analytics",
+        "5. Fare & Payment Analytics",
+        "6. Demand Forecasting",
+        "7. Data Explorer"
+    ]
+    selected_page = st.radio("Analytics Navigation", pages, index=0)
+    st.markdown("---")
+    st.markdown("<div style='font-size:11px; color:#64748b;'>Data Source: MTA NY Open Data Portal<br>Temporal Span: 2020–2024<br>Grain: Hourly Turnstile Entries</div>", unsafe_allow_html=True)
 
-    with col_pt2:
-        # Scatter: Volume vs Clearance Rate
-        pt_rates = df.groupby("primarytype").agg(
-            Incidents=("incidentcount", "sum"),
-            Arrests=("arrestflag", "sum"),
-            Domestic=("domesticflag", "sum")
-        ).reset_index()
-        pt_rates["ArrestRate"] = (pt_rates["Arrests"] / pt_rates["Incidents"] * 100).round(2)
-        pt_top20_rates = pt_rates.sort_values(by="Incidents", ascending=False).head(20)
-        
-        fig_scatter = px.scatter(
-            pt_top20_rates, x="Incidents", y="ArrestRate", text="primarytype",
-            size="Domestic", color="ArrestRate",
-            color_continuous_scale="Viridis",
-            title="Offense Clearance Matrix (Volume vs. Arrest Rate %)",
-            labels={"Incidents": "Total Incident Volume", "ArrestRate": "Arrest Rate (%)"}
-        )
-        fig_scatter.update_traces(textposition='top center')
-        fig_scatter.update_layout(height=450)
-        st.plotly_chart(fig_scatter, use_container_width=True)
+# Helper function to plot styled Plotly figures
+def apply_theme(fig, height=400):
+    fig.update_layout(
+        template="plotly_dark",
+        paper_bgcolor="#14223d",
+        plot_bgcolor="#14223d",
+        font=dict(color="#cbd5e1", size=11),
+        margin=dict(l=40, r=40, t=50, b=40),
+        height=height,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+    )
+    return fig
 
-    st.markdown("### Primary Offense Clearance Summary Table")
-    st.dataframe(pt_rates.sort_values("Incidents", ascending=False).head(20), use_container_width=True)
+# =============================================================================
+# PAGE 1: TRANSIT OVERVIEW
+# =============================================================================
+if selected_page == "1. Transit Overview":
+    st.markdown("""
+    <div class="main-header">
+        <h1>🚇 NYC Transit Intelligence: System-Wide Overview</h1>
+        <p>Macro Operational Key Performance Indicators & Long-Term Subway Ridership Trajectory (2020–2024)</p>
+    </div>
+    """, unsafe_allow_html=True)
 
-# ------------------------------------------
-# TAB 3: GEOGRAPHIC HOTSPOTS
-# ------------------------------------------
-with tab3:
-    st.subheader("Geographic & Spatial Distribution Across Chicago Districts")
+    # Compute System KPIs
+    tot_ridership = df_master["ridership"].sum()
+    tot_transfers = df_master["transfers"].sum()
+    station_count = df_master["station_complex_id"].nunique()
+    busiest_borough = df_master.groupby("borough")["ridership"].sum().idxmax()
+    busiest_hour = df_master.groupby("hour")["ridership"].sum().idxmax()
+    top_payment = df_master.groupby("payment_method")["ridership"].sum().idxmax()
+    transfer_pct = (tot_transfers / max(tot_ridership, 1)) * 100
+
+    col1, col2, col3, col4, col5, col6 = st.columns(6)
+    with col1:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-label">Total Ridership</div>
+            <div class="kpi-value">{tot_ridership:,.0f}</div>
+            <div class="kpi-subtext">Cumulative Passenger Entries</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with col2:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-label">Transfers Rate</div>
+            <div class="kpi-value">{transfer_pct:.1f}%</div>
+            <div class="kpi-subtext">{tot_transfers:,.0f} Transfer Entries</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with col3:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-label">Station Complexes</div>
+            <div class="kpi-value">{station_count}</div>
+            <div class="kpi-subtext">Active Subway Complexes</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with col4:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-label">Busiest Borough</div>
+            <div class="kpi-value" style="font-size:20px;">{busiest_borough}</div>
+            <div class="kpi-subtext">Highest Passenger Demand</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with col5:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-label">Peak Demand Hour</div>
+            <div class="kpi-value">{busiest_hour:02d}:00</div>
+            <div class="kpi-subtext"><span class="kpi-badge-orange">Evening Rush Apex</span></div>
+        </div>
+        """, unsafe_allow_html=True)
+    with col6:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-label">Primary Fare Media</div>
+            <div class="kpi-value" style="font-size:20px;">{top_payment}</div>
+            <div class="kpi-subtext">Most Used Payment Method</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown("<br>", unsafe_allow_html=True)
+    c1, c2 = st.columns([7, 5])
     
-    geo_col1, geo_col2 = st.columns([6, 6])
-    with geo_col1:
-        dist_df = df.groupby("district").agg(
-            Incidents=("incidentcount", "sum"),
-            Arrests=("arrestflag", "sum"),
-            Domestic=("domesticflag", "sum")
-        ).reset_index()
-        dist_df["ArrestRate"] = (dist_df["Arrests"] / dist_df["Incidents"] * 100).round(2)
-        dist_df = dist_df.sort_values(by="Incidents", ascending=False)
-        
-        fig_dist = px.bar(
-            dist_df, x="district", y="Incidents",
-            color="ArrestRate", color_continuous_scale="Reds",
-            title="Incidents and Arrest Rate (%) by Police District",
-            labels={"district": "CPD District", "Incidents": "Total Incidents"}
+    with c1:
+        # Annual trend
+        trend_df = df_master.groupby("year")["ridership"].sum().reset_index()
+        fig_trend = px.bar(
+            trend_df, x="year", y="ridership",
+            title="Multi-Year Subway Ridership Trajectory (2020–2024)",
+            color="ridership", color_continuous_scale="Viridis",
+            labels={"year": "Year", "ridership": "Total Passenger Entries"}
         )
-        fig_dist.update_layout(height=420)
-        st.plotly_chart(fig_dist, use_container_width=True)
+        st.plotly_chart(apply_theme(fig_trend, height=360), use_container_width=True)
 
-    with geo_col2:
-        loc_df = df.groupby("locationgroup").agg(
-            Incidents=("incidentcount", "sum"),
-            Arrests=("arrestflag", "sum")
-        ).reset_index()
-        loc_df["ArrestRate"] = (loc_df["Arrests"] / loc_df["Incidents"] * 100).round(2)
-        fig_loc = px.pie(
-            loc_df, values="Incidents", names="locationgroup",
-            title="Premise Environmental Location Breakdown",
-            color_discrete_sequence=px.colors.qualitative.Pastel
+    with c2:
+        # Borough distribution
+        borough_df = df_master.groupby("borough")["ridership"].sum().reset_index()
+        fig_borough = px.pie(
+            borough_df, names="borough", values="ridership",
+            title="Passenger Ridership Distribution Across NYC Boroughs",
+            color_discrete_sequence=["#00b4d8", "#0077b6", "#2a9d8f", "#e76f51", "#90e0ef"],
+            hole=0.45
         )
-        fig_loc.update_layout(height=420)
-        st.plotly_chart(fig_loc, use_container_width=True)
+        st.plotly_chart(apply_theme(fig_borough, height=360), use_container_width=True)
 
-    st.markdown("### Top Community Areas by Incident Volume")
-    ca_df = df[df["communityarea"] > 0].groupby("communityarea").agg(
-        TotalIncidents=("incidentcount", "sum"),
-        Arrests=("arrestflag", "sum"),
-        Domestic=("domesticflag", "sum")
-    ).reset_index()
-    ca_df["ArrestRate"] = (ca_df["Arrests"] / ca_df["TotalIncidents"] * 100).round(2)
-    ca_df["DomesticRate"] = (ca_df["Domestic"] / ca_df["TotalIncidents"] * 100).round(2)
-    st.dataframe(ca_df.sort_values(by="TotalIncidents", ascending=False).head(15), use_container_width=True)
+    c3, c4 = st.columns([6, 6])
+    with c3:
+        # Top 10 Busiest Stations
+        top10 = df_master.groupby(["station_complex", "borough"])["ridership"].sum().reset_index()
+        top10 = top10.sort_values("ridership", ascending=True).tail(10)
+        fig_top = px.bar(
+            top10, y="station_complex", x="ridership", orientation="h",
+            color="borough", title="Top 10 Busiest Station Complexes (Overall Volume)",
+            labels={"station_complex": "Station Complex", "ridership": "Total Entries"}
+        )
+        st.plotly_chart(apply_theme(fig_top, height=380), use_container_width=True)
 
-# ------------------------------------------
-# TAB 4: TEMPORAL & DIURNAL HEATMAP
-# ------------------------------------------
-with tab4:
-    st.subheader("Temporal Concentration: Diurnal Hour x Day of Week Heatmap")
-    
-    days_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    heat_pivot = df.pivot_table(
-        index="dayname", columns="hour", values="incidentcount", aggfunc="sum", fill_value=0
-    ).reindex(days_order)
+    with c4:
+        # Weekday vs Weekend Comparison
+        w_df = df_master.groupby("is_weekend")["ridership"].sum().reset_index()
+        w_df["DayType"] = w_df["is_weekend"].map({0: "Weekday Commuting", 1: "Weekend Leisure"})
+        fig_w = px.bar(
+            w_df, x="DayType", y="ridership", color="DayType",
+            color_discrete_map={"Weekday Commuting": "#0077b6", "Weekend Leisure": "#f77f00"},
+            title="Weekday vs Weekend Ridership Comparison",
+            labels={"DayType": "Day Category", "ridership": "Total Passenger Entries"}
+        )
+        st.plotly_chart(apply_theme(fig_w, height=380), use_container_width=True)
+
+# =============================================================================
+# PAGE 2: PASSENGER DEMAND
+# =============================================================================
+elif selected_page == "2. Passenger Demand":
+    st.markdown("""
+    <div class="main-header">
+        <h1>⏱️ Passenger Demand Dynamics & Peak Analysis</h1>
+        <p>Diurnal Commuting Patterns, Rush-Hour Surge Profiles & Temporal Seasonality</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        # Hourly Demand Curve
+        h_df = df_master.groupby(["hour", "is_weekend"])["ridership"].sum().reset_index()
+        h_df["DayType"] = h_df["is_weekend"].map({0: "Weekday", 1: "Weekend"})
+        fig_hourly = px.line(
+            h_df, x="hour", y="ridership", color="DayType", markers=True,
+            title="Hourly Passenger Volume: Weekday vs Weekend Diurnal Curve",
+            color_discrete_map={"Weekday": "#00b4d8", "Weekend": "#f77f00"},
+            labels={"hour": "Hour of Day (00:00 to 23:00)", "ridership": "Passenger Entries"}
+        )
+        st.plotly_chart(apply_theme(fig_hourly), use_container_width=True)
+
+    with col2:
+        # Morning vs Evening Peak Comparison
+        peak_df = df_master.groupby("time_period")["ridership"].sum().reset_index()
+        fig_period = px.bar(
+            peak_df, x="time_period", y="ridership", color="time_period",
+            title="Subway Passenger Entries by Operational Transit Period",
+            color_discrete_sequence=px.colors.sequential.Teal,
+            labels={"time_period": "Operational Time Period", "ridership": "Total Entries"}
+        )
+        st.plotly_chart(apply_theme(fig_period), use_container_width=True)
+
+    # Hourly Heatmap (Day of Week x Hour)
+    st.markdown("### 🗓️ System-Wide Commuting Heatmap (Day of Week vs Hour)")
+    dow_names = {1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun"}
+    heat_df = df_master.groupby(["day_of_week", "hour"])["ridership"].sum().reset_index()
+    heat_df["Day"] = heat_df["day_of_week"].map(dow_names)
+    heat_pivot = heat_df.pivot(index="Day", columns="hour", values="ridership").reindex(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
     
     fig_heat = px.imshow(
-        heat_pivot,
-        labels=dict(x="Hour of Day (0–23)", y="Day of Week", color="Incidents"),
-        x=heat_pivot.columns,
-        y=heat_pivot.index,
-        color_continuous_scale="YlOrRd",
-        title="24-Hour Diurnal Crime Concentration Matrix"
+        heat_pivot, aspect="auto", color_continuous_scale="Tealgrn",
+        labels=dict(x="Hour of Day", y="Day of Week", color="Passenger Volume"),
+        title="Hourly Congestion Heatmap Across Days of the Week"
     )
-    fig_heat.update_layout(height=450)
-    st.plotly_chart(fig_heat, use_container_width=True)
+    st.plotly_chart(apply_theme(fig_heat, height=360), use_container_width=True)
+
+# =============================================================================
+# PAGE 3: STATION INTELLIGENCE
+# =============================================================================
+elif selected_page == "3. Station Intelligence":
+    st.markdown("""
+    <div class="main-header">
+        <h1>📍 Station Complex Intelligence & Spatial Mapping</h1>
+        <p>Station Ranking, Granular Search, Hourly Load Profiles & Geospatial Network Distribution</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # Station search
+    all_stations = sorted(list(df_master["station_complex"].dropna().unique()))
+    selected_station = st.selectbox("Search & Select Station Complex:", all_stations, index=0)
+
+    st_sub = df_master[df_master["station_complex"] == selected_station]
+    st_vol = st_sub["ridership"].sum()
+    st_trans = st_sub["transfers"].sum()
+    st_boro = st_sub["borough"].iloc[0] if not st_sub.empty else "N/A"
+    st_peak = st_sub.groupby("hour")["ridership"].sum().idxmax() if not st_sub.empty else 0
+
+    m1, m2, m3, m4 = st.columns(4)
+    with m1:
+        st.metric("Total Station Ridership", f"{st_vol:,.0f}")
+    with m2:
+        st.metric("Station Transfers", f"{st_trans:,.0f}")
+    with m3:
+        st.metric("Borough", st_boro)
+    with m4:
+        st.metric("Peak Hour", f"{st_peak:02d}:00")
+
+    col_map, col_profile = st.columns([6, 6])
+    with col_map:
+        # Station Map
+        st_coords = df_master.groupby(["station_complex", "borough"]).agg({
+            "latitude": "first",
+            "longitude": "first",
+            "ridership": "sum"
+        }).reset_index().dropna(subset=["latitude", "longitude"])
+        
+        fig_map = px.scatter(
+            st_coords, x="longitude", y="latitude", size="ridership",
+            color="borough", hover_name="station_complex",
+            title="NYC Subway Station Network Coordinates & Demand Density",
+            color_discrete_sequence=["#00b4d8", "#0077b6", "#2a9d8f", "#e76f51"]
+        )
+        st.plotly_chart(apply_theme(fig_map, height=450), use_container_width=True)
+
+    with col_profile:
+        # Station hourly profile
+        st_hourly = st_sub.groupby("hour")["ridership"].sum().reset_index()
+        fig_st_h = px.bar(
+            st_hourly, x="hour", y="ridership",
+            title=f"Hourly Passenger Entry Profile: {selected_station}",
+            color="ridership", color_continuous_scale="Teal",
+            labels={"hour": "Hour of Day", "ridership": "Entries"}
+        )
+        st.plotly_chart(apply_theme(fig_st_h, height=450), use_container_width=True)
+
+    # Top & Bottom 10 Comparison
+    tb1, tb2 = st.columns(2)
+    with tb1:
+        top10 = df_master.groupby("station_complex")["ridership"].sum().nlargest(10).reset_index()
+        fig_top10 = px.bar(top10, x="ridership", y="station_complex", orientation="h", title="Top 10 Busiest Station Complexes", color_discrete_sequence=["#00a896"])
+        st.plotly_chart(apply_theme(fig_top10, height=350), use_container_width=True)
+    with tb2:
+        bot10 = df_master.groupby("station_complex")["ridership"].sum().nsmallest(10).reset_index()
+        fig_bot10 = px.bar(bot10, x="ridership", y="station_complex", orientation="h", title="Bottom 10 Lowest Volume Station Complexes", color_discrete_sequence=["#e63946"])
+        st.plotly_chart(apply_theme(fig_bot10, height=350), use_container_width=True)
+
+# =============================================================================
+# PAGE 4: BOROUGH ANALYTICS
+# =============================================================================
+elif selected_page == "4. Borough Analytics":
+    st.markdown("""
+    <div class="main-header">
+        <h1>🏙️ Borough Transit Dynamics</h1>
+        <p>Comparative Mobility Profiles: Bronx, Brooklyn, Manhattan, Queens</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    b_totals = df_master.groupby("borough").agg({
+        "ridership": "sum",
+        "transfers": "sum",
+        "station_complex_id": "nunique"
+    }).reset_index().rename(columns={"station_complex_id": "ActiveStations"})
     
-    st.markdown("#### Hourly Profile: Weekday vs. Weekend")
-    hourly_split = df.groupby(["hour", "isweekend"]).agg(Incidents=("incidentcount", "sum")).reset_index()
-    hourly_split["Period"] = hourly_split["isweekend"].apply(lambda x: "Weekend (Sat-Sun)" if x == 1 else "Weekday (Mon-Fri)")
-    fig_hourly = px.line(
-        hourly_split, x="hour", y="Incidents", color="Period",
-        title="Hourly Distribution Comparison (Weekday vs. Weekend)",
-        labels={"hour": "Hour of Day (0–23)", "Incidents": "Total Incidents"}
+    b_totals["RidershipPerStation"] = (b_totals["ridership"] / b_totals["ActiveStations"]).round(0)
+    
+    col1, col2 = st.columns(2)
+    with col1:
+        fig_b_bar = px.bar(
+            b_totals, x="borough", y="ridership", color="borough",
+            title="Total Subway Ridership Volume by NYC Borough",
+            labels={"borough": "Borough", "ridership": "Passenger Entries"}
+        )
+        st.plotly_chart(apply_theme(fig_b_bar), use_container_width=True)
+
+    with col2:
+        fig_b_dens = px.bar(
+            b_totals, x="borough", y="RidershipPerStation", color="borough",
+            title="Average Demand Intensity per Station Complex",
+            labels={"borough": "Borough", "RidershipPerStation": "Entries / Station"}
+        )
+        st.plotly_chart(apply_theme(fig_b_dens), use_container_width=True)
+
+    # Borough Hourly Demand
+    b_hourly = df_master.groupby(["hour", "borough"])["ridership"].sum().reset_index()
+    fig_bh = px.line(
+        b_hourly, x="hour", y="ridership", color="borough",
+        title="Diurnal Hourly Demand Profiles Across Boroughs",
+        markers=True, labels={"hour": "Hour of Day", "ridership": "Entries"}
     )
-    fig_hourly.update_layout(height=350)
-    st.plotly_chart(fig_hourly, use_container_width=True)
+    st.plotly_chart(apply_theme(fig_bh, height=420), use_container_width=True)
+
+# =============================================================================
+# PAGE 5: FARE AND PAYMENT ANALYTICS
+# =============================================================================
+elif selected_page == "5. Fare & Payment Analytics":
+    st.markdown("""
+    <div class="main-header">
+        <h1>💳 Fare Media & Payment Adoption Analytics</h1>
+        <p>The OMNY Contactless Revolution vs Legacy MetroCard & Fare Class Distributions</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        # Payment Method Trends Over Time
+        pay_trend = df_master.groupby(["year", "payment_method"])["ridership"].sum().reset_index()
+        fig_pay = px.bar(
+            pay_trend, x="year", y="ridership", color="payment_method",
+            barmode="group", title="Annual Payment Volume: OMNY vs MetroCard (2020–2024)",
+            color_discrete_map={"OMNY": "#00b4d8", "MetroCard": "#e63946"},
+            labels={"year": "Year", "ridership": "Passenger Entries"}
+        )
+        st.plotly_chart(apply_theme(fig_pay), use_container_width=True)
+
+    with col2:
+        # Percentage Share Evolution
+        pay_share = df_master.groupby(["year", "payment_method"])["ridership"].sum().unstack().fillna(0)
+        pay_share_pct = pay_share.div(pay_share.sum(axis=1), axis=0) * 100
+        pay_share_pct = pay_share_pct.reset_index().melt(id_vars="year", value_name="SharePct")
+        
+        fig_share = px.line(
+            pay_share_pct, x="year", y="SharePct", color="payment_method", markers=True,
+            title="Payment Method Market Share Evolution (%)",
+            color_discrete_map={"OMNY": "#00b4d8", "MetroCard": "#e63946"},
+            labels={"year": "Year", "SharePct": "Market Share (%)"}
+        )
+        st.plotly_chart(apply_theme(fig_share), use_container_width=True)
+
+    # Fare Category Breakdown
+    st.markdown("### 🎫 Fare Classification Category Volumes")
+    fare_df = df_master.groupby("fare_class_category")["ridership"].sum().reset_index().sort_values("ridership", ascending=True)
+    fig_fare = px.bar(
+        fare_df, y="fare_class_category", x="ridership", orientation="h",
+        color="ridership", color_continuous_scale="Viridis",
+        title="Subway Entries by Fare Class Category",
+        labels={"fare_class_category": "Fare Category", "ridership": "Passenger Entries"}
+    )
+    st.plotly_chart(apply_theme(fig_fare, height=450), use_container_width=True)
+
+# =============================================================================
+# PAGE 6: DEMAND FORECASTING
+# =============================================================================
+elif selected_page == "6. Demand Forecasting":
+    st.markdown("""
+    <div class="main-header">
+        <h1>📈 Machine Learning Passenger Demand Forecasting</h1>
+        <p>Predictive Modeling, Model Benchmark Evaluation & Station Archetype Segmentation</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("### 🏆 Demand Forecasting Model Performance Benchmark")
+    if not reg_metrics.empty:
+        st.dataframe(reg_metrics.style.highlight_min(subset=["MAE", "RMSE"], color="#1f4e38").highlight_max(subset=["R2_Score"], color="#1f4e38"), use_container_width=True)
+    else:
+        st.info("Run `python etl/run_ml_models.py` to populate real-time ML metrics.")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.markdown("### 🔬 Actual vs Forecast Comparison")
+        st.image("outputs/figures/fig10_regression_predictions_vs_actual.png", caption="Gradient Boosting & Random Forest Demand Forecasts", use_container_width=True)
+    with col2:
+        st.markdown("### 🎯 Top Predictive Features")
+        st.image("outputs/figures/fig13_feature_importance.png", caption="Gini Feature Importance for Passenger Demand Forecast", use_container_width=True)
+
+    st.markdown("---")
+    st.markdown("### 🧩 Station Complex Clusters (K-Means Segmentation)")
+    st.image("outputs/figures/fig12_station_clusters.png", caption="K-Means Clustering of 428 Subway Station Complexes", use_container_width=True)
+
+# =============================================================================
+# PAGE 7: DATA EXPLORER
+# =============================================================================
+elif selected_page == "7. Data Explorer":
+    st.markdown("""
+    <div class="main-header">
+        <h1>🔍 Interactive Transit Warehouse Explorer</h1>
+        <p>Slice, Dice, Filter & Export Curated Dimensional Subway Records</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    fc1, fc2, fc3, fc4 = st.columns(4)
+    with fc1:
+        borough_opts = ["All"] + sorted(list(df_master["borough"].dropna().unique()))
+        sel_b = st.selectbox("Filter Borough:", borough_opts)
+    with fc2:
+        payment_opts = ["All"] + sorted(list(df_master["payment_method"].dropna().unique()))
+        sel_p = st.selectbox("Filter Payment:", payment_opts)
+    with fc3:
+        year_opts = ["All"] + sorted(list(df_master["year"].dropna().unique()))
+        sel_y = st.selectbox("Filter Year:", year_opts)
+    with fc4:
+        period_opts = ["All"] + sorted(list(df_master["time_period"].dropna().unique()))
+        sel_period = st.selectbox("Filter Period:", period_opts)
+
+    # Apply filters
+    filtered_df = df_master.copy()
+    if sel_b != "All":
+        filtered_df = filtered_df[filtered_df["borough"] == sel_b]
+    if sel_p != "All":
+        filtered_df = filtered_df[filtered_df["payment_method"] == sel_p]
+    if sel_y != "All":
+        filtered_df = filtered_df[filtered_df["year"] == sel_y]
+    if sel_period != "All":
+        filtered_df = filtered_df[filtered_df["time_period"] == sel_period]
+
+    st.markdown(f"**Filtered Records:** {len(filtered_df):,} rows matching criteria | **Subtotal Ridership:** {filtered_df['ridership'].sum():,.0f}")
+    
+    display_cols = [
+        "transit_timestamp", "station_complex", "borough", "payment_method",
+        "fare_class_category", "ridership", "transfers", "hour", "time_period"
+    ]
+    present_cols = [c for c in display_cols if c in filtered_df.columns]
+    
+    st.dataframe(filtered_df[present_cols].head(500), use_container_width=True)
+
+    csv_data = filtered_df[present_cols].head(10000).to_csv(index=False).encode("utf-8")
+    st.download_button(
+        label="📥 Download Filtered Results as CSV",
+        data=csv_data,
+        file_name="mta_subway_filtered_extract.csv",
+        mime="text/csv"
+    )

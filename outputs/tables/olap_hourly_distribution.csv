@@ -1,0 +1,12 @@
+Hour,TimePeriod,IsPeakHour,TotalHourlyRidership,HourlySharePct,HourRank
+0,Overnight,0,152769.0,3.98,6
+1,Overnight,0,61561.0,1.6,8
+2,Overnight,0,37482.0,0.98,10
+3,Overnight,0,37474.0,0.98,11
+4,Overnight,0,102478.0,2.67,7
+5,Overnight,0,387972.0,10.1,4
+6,Early Morning,0,841453.0,21.9,2
+7,Morning Peak,1,1419520.0,36.94,1
+8,Morning Peak,1,582115.0,15.15,3
+9,Morning Peak,1,173891.0,4.53,5
+10,Midday,0,46089.0,1.2,9

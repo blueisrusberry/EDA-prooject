@@ -1,0 +1,11 @@
+StationComplexID,StationComplex,BoroughName,TotalRidership,SystemSharePct,RidershipRank
+611,"Times Sq-42 St (N,Q,R,W,S,1,2,3,7)/42 St (A,C,E)",Manhattan,130460.0,3.39,1
+616,"74-Broadway (7)/Jackson Hts-Roosevelt Av (E,F,M,R)",Queens,65656.0,1.71,2
+447,Flushing-Main St (7),Queens,62599.0,1.63,3
+318,"34 St-Penn Station (1,2,3)",Manhattan,60112.0,1.56,4
+610,"Grand Central-42 St (S,4,5,6,7)",Manhattan,55092.0,1.43,5
+164,"34 St-Penn Station (A,C,E)",Manhattan,51778.0,1.35,6
+451,Junction Blvd (7),Queens,43013.0,1.12,7
+450,103 St-Corona Plaza (7),Queens,41514.0,1.08,8
+607,"34 St-Herald Sq (B,D,F,M,N,Q,R,W)",Manhattan,41090.0,1.07,9
+278,"Jamaica Center-Parsons/Archer (E,J,Z)",Queens,40750.0,1.06,10

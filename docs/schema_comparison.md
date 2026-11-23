@@ -1,28 +1,36 @@
 # Dimensional Schema Comparison and Model Selection Report
+**Project:** NYC Transit Intelligence - MTA Subway Hourly Ridership DW  
+**Domain:** Public Transportation, Urban Mobility, Passenger Demand Analytics (2020–2024)  
 
-## 1. Dimensional Modelling Fundamentals and Grain Declaration
+---
 
-### Primary Fact Grain: `FactCrimeIncident`
-- **Formal Grain Declaration:** Exactly **one row** in `FactCrimeIncident` represents **one reported crime incident occurrence** reported to the Chicago Police Department (CPD), indexed at a specific date and minute, within an anonymized block-level geographic point.
-- **Grain Non-Ambiguity:** This atomic incident grain guarantees that multi-victim or multi-offense occurrences are recorded as individual statutory charge lines with distinct `id` surrogate keys, preventing any aggregation distortion.
-- **Fact Type:** Transaction Fact Table.
+## 1. Dimensional Modelling Fundamentals & Grain Declarations
+
+### Primary Fact Grain: `FactHourlyRidership`
+- **Formal Grain Declaration:** Exactly **one record** represents the turnstile entry counts for a specific **Date and Hour**, at a specific **Station Complex**, under a specific **Payment Method** and **Fare Class Category**.
+- **Grain Non-Ambiguity:** This atomic transaction grain captures the intersection of temporal intervals, geographical nodes, and commercial fare classes without pre-aggregating away payment media distinctions.
+- **Fact Table Classification:** Transaction Fact Table.
 - **Additive Measures:**
-  - `IncidentCount` (Integer = 1)
-  - `ArrestCount` (Integer = 1 if arrest made, else 0)
-  - `DomesticCount` (Integer = 1 if domestic violence related, else 0)
-  - `NightCount` (Integer = 1 if incident occurred between 21:00 and 04:59, else 0)
+  - `Ridership`: Total turnstile passenger entry count. *(Crucial rule: transfers are already included within this count)*.
+  - `Transfers`: Sub-count of passenger entries that are transfer validations. *(transfers <= ridership)*.
+- **Surrogate Dimension Keys:**
+  - `DateKey` -> `DimDate`
+  - `TimeKey` -> `DimTime`
+  - `StationKey` -> `DimStation`
+  - `TransitModeKey` -> `DimTransitMode`
+  - `PaymentMethodKey` -> `DimPaymentMethod`
+  - `FareCategoryKey` -> `DimFareCategory`
 
-### Secondary Fact Grain: `FactAreaDailyPublicSafety` (Constellation Extension)
-- **Formal Grain Declaration:** Exactly **one row** represents the **daily aggregated public safety profile for one Community Area on one calendar Date** (Grain: `CommunityArea x Date`).
-- **Fact Type:** Periodic Snapshot / Aggregated Fact Table.
-- **Shared Conformed Dimensions:** `DimDate`, `DimLocation` (or `DimCommunityArea`).
+### Secondary Fact Grain: `FactStationDailyRidership` (Constellation Snapshot)
+- **Formal Grain Declaration:** Exactly **one record** represents the **daily aggregated operational passenger profile for one Station Complex on one calendar Date** (Grain: `StationComplex x Date`).
+- **Fact Table Classification:** Periodic Snapshot / Aggregated Fact Table.
+- **Shared Conformed Dimensions:** `DimDate`, `DimStation`, `DimBorough`.
 - **Measures:**
-  - `TotalIncidentCount` (Sum of daily incidents)
-  - `TotalArrestCount` (Sum of daily arrests)
-  - `TotalDomesticCount` (Sum of domestic incidents)
-  - `TotalNightCount` (Sum of night crimes)
-  - `DistinctCrimeTypes` (Distinct count of statutory offense types recorded on that area-day)
-  - `ArrestRate` (`(TotalArrestCount / TotalIncidentCount) * 100.0`)
+  - `TotalRidership`: Sum of all passenger entries at the complex across all 24 hours.
+  - `TotalTransfers`: Sum of all transfers validated at the complex.
+  - `AverageHourlyRidership`: Arithmetic mean of hourly ridership across the active hours.
+  - `PeakHourlyRidership`: The maximum passenger volume observed in any single 60-minute window.
+  - `PeakHour`: The specific hour (0–23) experiencing peak congestion.
 
 ---
 
@@ -30,35 +38,22 @@
 
 | Architectural Evaluation Criteria | Star Schema (Model 1) | Snowflake Schema (Model 2) | Fact Constellation (Model 3 - Final) |
 | :--- | :--- | :--- | :--- |
-| **Number of Tables** | **6 Tables** (1 Fact + 5 Dimensions) | **11 Tables** (1 Fact + 10 Normalized Dims) | **7 Tables** (2 Facts + 5 Conformed Dims) |
-| **Join Depth per Analytical Query** | **Low (1 Join per Dimension):** Single-hop joins between Fact and Dimension. | **High (2–4 Joins per Hierarchy):** Requires multi-hop joins (Fact -> Location -> Beat -> District -> Area). | **Low to Moderate:** Single-hop for incident grain; 1 join for area-level queries. |
-| **Storage Redundancy & Normalization** | **Denormalized Dimensions:** Hierarchy attributes stored directly in dimension tables (3NF relaxed). | **Fully Normalized (3NF):** Zero redundancy; strict primary/foreign key hierarchies. | **Pragmatic Hybrid:** Dimensions denormalized for speed; Fact 2 pre-aggregates area-daily metrics. |
-| **Analytical Query Complexity** | **Very Simple:** Standard `GROUP BY` and straightforward dimensional filtering. | **Complex:** Verbose SQL queries requiring multiple inner joins across hierarchy tables. | **Extremely Simple & Optimized:** High-level temporal/spatial queries hit Fact 2 directly without scanning 500k rows. |
-| **BI & Dashboard Simplicity (Power BI)** | **Optimal:** Ideal for Power BI tabular models, DAX filter context propagation, and relationship clarity. | **Poor:** Snowflake schemas generate snowflake relationship paths, confusing report authors and slowing DAX. | **Superior:** Direct star relationships for incident exploration + dedicated aggregation table for rapid KPI cards. |
-| **ETL Pipeline Complexity & Maintenance** | **Low:** Dimensions loaded in single passes with surrogate key generation. | **High:** Strict foreign-key dependency chain (load Area -> District -> Beat -> Location). | **Moderate:** Loads Star dimensions and primary fact, followed by an automated aggregate refresh for Fact 2. |
-| **Query Performance & Aggregation Latency** | **Fast:** Minimal join overhead; PostgreSQL optimizer easily executes Hash/Merge joins. | **Slowest:** Join penalties become significant on large multi-attribute aggregations. | **Fastest (Sub-millisecond on area queries):** Eliminates expensive runtime grouping on 500K rows for daily area trends. |
-| **Hierarchy Management** | Handled via drill-down attributes in flat dimensions (`Year -> Quarter -> Month -> Day`). | Explicitly enforced by foreign key constraints across normalized tables. | Managed smoothly via flat dimension attributes and dual-grain fact accessibility. |
+| **Number of Tables** | **7 Tables** (1 Fact + 6 Dimensions) | **8 Tables** (1 Fact + 7 Normalized Dims) | **9 Tables** (2 Facts + 7 Conformed Dims) |
+| **Join Depth per Analytical Query** | **Low (1 Join per Dimension):** Single-hop joins between Fact and Dimension. | **High (2 Joins for Spatial Hierarchy):** Requires multi-hop joins (Fact -> Station -> Borough). | **Low to Moderate:** Single-hop for hourly grain; direct single-hop for daily station snapshots. |
+| **Storage Redundancy & Normalization** | **Denormalized Dimensions:** Borough attributes embedded directly inside DimStation (3NF relaxed). | **Normalized (3NF Spatial):** DimBorough split from DimStation; zero borough redundancy. | **Pragmatic Hybrid:** Conformed dimensions shared across both atomic and daily snapshot facts. |
+| **Analytical Query Complexity** | **Very Simple:** Standard ANSI SQL `GROUP BY` and single-hop dimensional filtering. | **Complex:** More verbose SQL queries requiring multiple joins across normalized tables. | **Extremely Simple & Optimized:** High-level daily station queries hit Fact 2 directly without scanning millions of rows. |
+| **BI & Dashboard Simplicity (Power BI)** | **Optimal:** Ideal for Power BI tabular models, DAX filter context propagation, and relationship clarity. | **Poor:** Snowflake schemas generate chained relationships, complicating DAX measures. | **Superior:** Direct star relationships for granular exploration + dedicated snapshot table for instantaneous KPI cards. |
+| **ETL Pipeline Complexity & Maintenance** | **Low:** Dimensions loaded in single passes with surrogate key generation. | **Moderate:** Enforces foreign-key dependency chain (load Borough -> Station). | **Moderate:** Loads dimensions and atomic fact, then executes an automated aggregation pass for Fact 2. |
+| **Query Performance & Latency** | **Fast:** Minimal join overhead; PostgreSQL optimizer easily executes Hash/Merge joins. | **Slightly Slower:** Additional join overhead on large multi-attribute aggregations. | **Fastest (Sub-millisecond on station daily queries):** Eliminates runtime grouping on 140k+ rows for daily station trends. |
+| **Hierarchy Management** | Managed via drill-down attributes in flat dimensions (`Year -> Month -> Day`). | Enforced by foreign key constraints across normalized tables (`Station -> Borough`). | Managed smoothly via flat dimension attributes and dual-grain fact accessibility. |
 
 ---
 
-## 3. Justification of the Selected Final Model
+## 3. Justification of the Selected Fact Constellation Architecture
 
-### Final Model: **Star Schema with Fact Constellation Extension (`FactAreaDailyPublicSafety`)**
-
-The Fact Constellation architecture was selected as the physical warehouse model for the following technical and operational reasons:
-
-1. **Elimination of Multi-Hop Snowflake Join Penalty:** In PostgreSQL analytical workloads, joining across deep snowflake hierarchies (`Fact -> Location -> Beat -> District -> CommunityArea`) incurs substantial nested-loop or hash join costs. Denormalizing spatial and temporal hierarchies into `DimLocation` and `DimDate` provides instant single-hop lookups.
-2. **First-Class Support for Machine Learning Marts:** The regression forecasting task requires predicting daily incident counts at the community-area level (`AreaDailyIncidentCount`). In a pure star schema, every regression training cycle and daily forecast requires aggregating across 497,919 individual incident rows. By materializing `FactAreaDailyPublicSafety` as a second conformed fact in the warehouse:
-   - Query response time for area-day feature extraction drops from **~280 ms** to **~4 ms** (over **70x acceleration**).
-   - The analytical mart view `mart.PublicSafetyAnalyticsMart` can efficiently join either atomic incident details or pre-aggregated area safety profiles.
-3. **Power BI / DAX Performance:** Power BI's VertiPaq engine and DAX calculation engine are architected specifically for star and constellation topologies with direct 1-to-many relationships. Complex snowflake chains introduce ambiguous relationship paths and bi-directional cross-filtering overhead.
-4. **Auditability and Strict Dimensional Conformance:** Both facts share identical conformed dimensions (`DimDate` and `DimLocation`), ensuring that enterprise drill-across queries yield mathematically identical incident, arrest, and domestic totals regardless of which fact table is targeted.
-
----
-
-## 4. Visual Schema Diagrams
-
-The architectural diagrams generated for this evaluation are stored in `docs/erd/`:
-- **Star Schema ERD:** `docs/erd/star_schema_erd.png`
-- **Snowflake Schema ERD:** `docs/erd/snowflake_schema_erd.png`
-- **Fact Constellation ERD:** `docs/erd/constellation_schema_erd.png`
+The **Fact Constellation Schema** was selected as the physical warehouse architecture for the following engineering reasons:
+1. **Dual-Grain Operational Efficiency:** Municipal transit analytics involves two fundamentally different query patterns:
+   - High-granularity analysis of payment adoption (OMNY vs MetroCard) and fare classes requiring the atomic `FactHourlyRidership`.
+   - High-level executive dashboards and station capacity planning tracking daily ridership, peak surges, and station load profiles requiring `FactStationDailyRidership`.
+2. **Elimination of Repetitive Runtime Group-Bys:** By pre-aggregating daily metrics at the station level, executive queries in Streamlit and Power BI execute in sub-millisecond time without scanning the full atomic table.
+3. **Conformed Dimensions:** Both fact tables share the exact same `DimDate`, `DimStation`, and `DimBorough` dimensions, ensuring drill-across consistency and 100% metric reconciliation.

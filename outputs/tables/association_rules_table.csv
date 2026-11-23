@@ -1,13 +1,26 @@
-RuleID,Antecedents,Consequents,Support,Confidence,Lift,Interpretation
-Rule 1,Type:NARCOTICS,"Arrest:Yes, Domestic:No, Loc:Street & Outdoor",0.0218,0.8099,11.9332,Proactive narcotics street enforcement intrinsically yields on-scene custodial arrests.
-Rule 2,"Arrest:Yes, Domestic:No, Loc:Street & Outdoor",Type:NARCOTICS,0.0218,0.3213,11.9332,"Strong contextual co-occurrence between Arrest:Yes, Domestic:No, Loc:Street & Outdoor and Type:NARCOTICS."
-Rule 3,"Arrest:Yes, Loc:Street & Outdoor","Type:NARCOTICS, Domestic:No",0.0218,0.2993,11.1365,"Strong contextual co-occurrence between Arrest:Yes, Loc:Street & Outdoor and Type:NARCOTICS, Domestic:No."
-Rule 4,"Type:NARCOTICS, Domestic:No","Arrest:Yes, Loc:Street & Outdoor",0.0218,0.8112,11.1365,Proactive narcotics street enforcement intrinsically yields on-scene custodial arrests.
-Rule 5,Type:NARCOTICS,"Arrest:Yes, Loc:Street & Outdoor",0.0218,0.8105,11.1264,Proactive narcotics street enforcement intrinsically yields on-scene custodial arrests.
-Rule 6,"Arrest:Yes, Loc:Street & Outdoor",Type:NARCOTICS,0.0218,0.2996,11.1264,"Strong contextual co-occurrence between Arrest:Yes, Loc:Street & Outdoor and Type:NARCOTICS."
-Rule 7,"Type:NARCOTICS, Loc:Street & Outdoor","Arrest:Yes, Domestic:No",0.0218,0.9725,8.0884,Proactive narcotics street enforcement intrinsically yields on-scene custodial arrests.
-Rule 8,Type:NARCOTICS,"Arrest:Yes, Domestic:No",0.026,0.9646,8.023,Proactive narcotics street enforcement intrinsically yields on-scene custodial arrests.
-Rule 9,"Arrest:Yes, Domestic:No",Type:NARCOTICS,0.026,0.216,8.023,"Strong contextual co-occurrence between Arrest:Yes, Domestic:No and Type:NARCOTICS."
-Rule 10,"Type:NARCOTICS, Domestic:No, Loc:Street & Outdoor",Arrest:Yes,0.0218,0.9734,6.5161,Proactive narcotics street enforcement intrinsically yields on-scene custodial arrests.
-Rule 11,"Type:NARCOTICS, Loc:Street & Outdoor",Arrest:Yes,0.0218,0.9732,6.5151,Proactive narcotics street enforcement intrinsically yields on-scene custodial arrests.
-Rule 12,"Type:NARCOTICS, Domestic:No",Arrest:Yes,0.026,0.9662,6.4683,Proactive narcotics street enforcement intrinsically yields on-scene custodial arrests.
+antecedents_str,consequents_str,support,confidence,lift
+time_period_Morning Peak,"volume_tier_Volume_High, borough_Brooklyn",0.08126,0.29743777452415815,1.6886441156134788
+"volume_tier_Volume_High, borough_Brooklyn",time_period_Morning Peak,0.08126,0.46133757238560236,1.6886441156134786
+"volume_tier_Volume_High, payment_method_MetroCard",time_period_Morning Peak,0.18994,0.4461408371306431,1.6330191695850773
+time_period_Morning Peak,"volume_tier_Volume_High, payment_method_MetroCard",0.18994,0.6952415812591508,1.6330191695850773
+volume_tier_Volume_High,"time_period_Morning Peak, borough_Brooklyn",0.08126,0.15889093113292402,1.5800609698978125
+"time_period_Morning Peak, borough_Brooklyn",volume_tier_Volume_High,0.08126,0.8080747812251392,1.5800609698978125
+volume_tier_Volume_High,"time_period_Morning Peak, payment_method_MetroCard",0.18994,0.37139728598803334,1.5662841008267263
+"time_period_Morning Peak, payment_method_MetroCard",volume_tier_Volume_High,0.18994,0.8010290148448043,1.566284100826726
+time_period_Morning Peak,volume_tier_Volume_High,0.2177,0.7968521229868228,1.5581168569606643
+volume_tier_Volume_High,time_period_Morning Peak,0.2177,0.4256775253216535,1.5581168569606643
+"borough_Brooklyn, payment_method_MetroCard, time_period_Overnight",volume_tier_Volume_Low,0.1202,0.7561650729743332,1.5476791374479781
+volume_tier_Volume_Low,"borough_Brooklyn, payment_method_MetroCard, time_period_Overnight",0.1202,0.2460190756887306,1.5476791374479781
+"borough_Brooklyn, time_period_Overnight","volume_tier_Volume_Low, payment_method_MetroCard",0.1202,0.6332982086406744,1.5275657500136872
+"volume_tier_Volume_Low, payment_method_MetroCard","borough_Brooklyn, time_period_Overnight",0.1202,0.2899319793525978,1.527565750013687
+volume_tier_Volume_Low,"borough_Brooklyn, time_period_Overnight",0.14002,0.28658561545703876,1.5099347495102147
+"borough_Brooklyn, time_period_Overnight",volume_tier_Volume_Low,0.14002,0.7377239199157007,1.5099347495102147
+"volume_tier_Volume_Low, borough_Brooklyn","time_period_Overnight, payment_method_MetroCard",0.1202,0.675432681501461,1.4749370692699064
+"time_period_Overnight, payment_method_MetroCard","volume_tier_Volume_Low, borough_Brooklyn",0.1202,0.26247980084727257,1.4749370692699064
+"time_period_Overnight, payment_method_MetroCard",volume_tier_Volume_Low,0.32474,0.7091322007249857,1.451414713506459
+volume_tier_Volume_Low,"time_period_Overnight, payment_method_MetroCard",0.32474,0.6646608539031478,1.4514147135064588
+time_period_Overnight,"volume_tier_Volume_Low, borough_Brooklyn",0.14002,0.25350327696708547,1.424495824719518
+"volume_tier_Volume_Low, borough_Brooklyn",time_period_Overnight,0.14002,0.7868060238255787,1.424495824719518
+volume_tier_Volume_Low,time_period_Overnight,0.38316,0.784231855581481,1.419835347035306
+time_period_Overnight,volume_tier_Volume_Low,0.38316,0.6937031538545099,1.419835347035306
+time_period_Overnight,"volume_tier_Volume_Low, payment_method_MetroCard",0.32474,0.5879349675924248,1.418145997376682

@@ -1,0 +1,5 @@
+TransitModeKey,TransitMode,batch_id
+-1,Unknown,SYSTEM_INIT
+0,staten_island_railway,INITIAL_LOAD
+1,subway,INITIAL_LOAD
+2,tram,INITIAL_LOAD

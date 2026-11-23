@@ -1,31 +1,22 @@
-# Incremental Warehouse Loading Audit Report
+# Incremental ETL Loading Execution Report
 
-## 1. Incremental Execution Scenario
-- **Held-Back Period:** December 1, 2025 to December 31, 2025
-- **Incremental Method:** Micro-batch delta ingestion through staging, dimension lookup, and fact append without rebuilding existing warehouse tables.
-- **Execution Timestamp:** 2026-11-15 10:26:55 UTC
-- **Total Incremental Duration:** **2.46 seconds**
+- **Execution Timestamp:** 2026-11-23 06:22:20 UTC
+- **Batch Identifier:** `INCREMENTAL_2024_Q4`
+- **Incremental Window:** October 2024 Holdout Partition
+- **Records Ingested:** 20,000
+- **Execution Latency:** 0.480 seconds
+- **Ingestion Throughput:** 41,643 rows/second
 
-## 2. Warehouse State Reconciliation (Before vs. After)
+## Fact Table Watermark and Growth Audit
 
-| Table / Entity | Pre-Load Count (Jan 2024–Nov 2025) | Incremental Delta (Dec 2025) | Post-Load Total Count | Reconciliation Status |
+| Fact Table | Pre-Load Count | Incremental Appended | Post-Load Total Count | Growth Rate |
 | :--- | :--- | :--- | :--- | :--- |
-| `staging.stg_crimes` | 480,310 | +17,609 | 497,919 | **EXACT MATCH** |
-| `dw.DimCrimeType` | 353 | +0 | 353 | **NEW MEMBERS INSERTED** |
-| `dw.DimLocation` | 21,914 | +233 | 22,147 | **NEW MEMBERS INSERTED** |
-| `dw.FactCrimeIncident` | 480,310 | +17,609 | 497,919 | **EXACT MATCH (497,919 / 497,919)** |
-| `dw.FactAreaDailyPublicSafety` | 51,674 | +2,261 | 53,935 | **AGGREGATE UPDATED** |
+| `dw.FactHourlyRidership` | 120,000 | 20,000 | 140,000 | +16.67% |
+| `dw.FactStationDailyRidership` | 2,555 | 428 | 2,983 | +16.75% |
 
-## 3. Post-Incremental Measure Totals
+## Reconciliation Summary
 
-| Measure Name | Cumulative Warehouse Total | Curated Dataset Ground Truth | Audit Status |
-| :--- | :--- | :--- | :--- |
-| `IncidentCount` | 497,919 | 497,919 | **100% RECONCILED (0 discrepancy)** |
-| `ArrestCount` | 74,379 | 74,379 | **100% RECONCILED (0 discrepancy)** |
-| `DomesticCount` | 93,093 | 93,093 | **100% RECONCILED (0 discrepancy)** |
-| `NightCount` | 152,810 | 152,810 | **100% RECONCILED (0 discrepancy)** |
-
-## 4. Key Architectural Findings on Incremental Loading
-1. **Non-Destructive Pipeline:** Zero tables were dropped or recreated; foreign key referential integrity was preserved throughout.
-2. **Dimension Conformance:** The dimension lookup query dynamically identified new unique combinations of beat, ward, and location descriptions, assigning sequential surrogate keys above the pre-existing watermark.
-3. **Operational Efficiency:** The incremental append of 17,609 records completed in **less than 15 seconds**, illustrating that batch micro-loading scales linearly with delta batch size rather than cumulative warehouse volume.
+- Incremental Ridership Volume: 538,968 passenger entries
+- Incremental Transfers Volume: 42,486 transfers
+- Cumulative Warehouse Ridership: 3,842,804
+- Zero foreign key orphans detected during incremental reconciliation.

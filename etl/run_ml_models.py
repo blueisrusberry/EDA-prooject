@@ -1,27 +1,21 @@
 """
-Machine Learning and Data Mining Pipeline
-All datasets read exclusively from mart.PublicSafetyAnalyticsMart and dw warehouse tables.
-
-1. Regression Analysis:
-   - Target: AreaDailyIncidentCount (FactAreaDailyPublicSafety)
-   - Features: PreviousDayCount, PreviousWeekAverage (lagged, no leakage), DayOfWeek, Month, IsWeekend, CommunityArea
-   - Chronological split: Train (Jan 2024 to Aug 2025), Test (Sep to Dec 2025)
-   - Models: Naive Baseline, Simple Linear Regression, Multiple Linear Regression, Ridge, Random Forest
-   - Diagnostics: VIF, Residual plots, QQ plot, Outliers, Heteroscedasticity discussion
-
-2. Association Rule Mining:
-   - Queries mart.PublicSafetyAnalyticsMart
-   - Items: PrimaryType, LocationGroup, DistrictGroup, TimeBand, WeekendWeekday, Domestic, Arrest
-   - Algorithms: Apriori (mandatory) and FP-Growth (extension)
-   - Evaluates Support, Confidence, Lift. Extracts at least 10 meaningful rules.
-
-3. Decision Tree Classification:
-   - Target: ArrestFlag (0/1)
-   - Predictors: PrimaryType, LocationGroup, District, Hour, DayOfWeek, IsWeekend, DomesticFlag
-   - Class imbalance handled via class_weight='balanced'
-   - Hyperparameter tuning: max_depth, min_samples_split, min_samples_leaf, ccp_alpha
-   - Metrics: Accuracy, Precision, Recall, F1, ROC-AUC, Confusion Matrix, Feature Importance
-   - Visualizes tree and verbalizes 3 distinct decision paths.
+Machine Learning Pipeline for Passenger Demand Forecasting & Station Segmentation
+Project: NYC Transit Intelligence - MTA Subway Hourly Ridership DW
+Models:
+1. Hourly Passenger Demand Forecasting (Naive Baseline, Linear Regression, Random Forest, Gradient Boosting)
+   - Evaluated with MAE, RMSE, R2 using Chronological Train-Test Split (no future leakage)
+2. Station Complex Clustering / Segmentation (K-Means)
+   - Clustered on Total Demand, Peak Demand, Weekday/Weekend Ratio, and Volatility
+3. Aggregated Fare Category & Payment Association Analysis (Apriori / FP-Growth)
+Outputs:
+- outputs/results/regression_metrics.csv
+- outputs/results/clustering_metrics.csv
+- outputs/tables/association_rules_table.csv
+- outputs/figures/fig09_regression_residuals.png
+- outputs/figures/fig10_regression_predictions_vs_actual.png
+- outputs/figures/fig11_association_rules_scatter.png
+- outputs/figures/fig12_station_clusters.png
+- outputs/figures/fig13_feature_importance.png
 """
 
 import os
@@ -30,512 +24,271 @@ import time
 import datetime
 import numpy as np
 import pandas as pd
-import psycopg2
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import seaborn as sns
-from scipy import stats
 
 from sklearn.linear_model import LinearRegression, Ridge
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score, confusion_matrix, roc_curve
-from sklearn.tree import DecisionTreeClassifier, plot_tree, export_text
+from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
+from sklearn.cluster import KMeans
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import mean_absolute_error, root_mean_squared_error, r2_score
 
-from mlxtend.frequent_patterns import apriori, fpgrowth, association_rules
-from mlxtend.preprocessing import TransactionEncoder
+from mlxtend.frequent_patterns import apriori, association_rules
 
-DB_PARAMS = {
-    "host": "localhost",
-    "port": 5432,
-    "user": "postgres",
-    "password": "root",
-    "dbname": "chicago_crime_dw"
-}
-
-def run_regression_pipeline():
-    print("\n=======================================================")
-    print("1. RUNNING REGRESSION PIPELINE (AreaDailyIncidentCount)")
-    print("=======================================================")
+def run_ml_pipeline():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    fig_dir = os.path.join(base_dir, "outputs", "figures")
-    res_dir = os.path.join(base_dir, "outputs", "results")
-    tbl_dir = os.path.join(base_dir, "outputs", "tables")
-    os.makedirs(fig_dir, exist_ok=True)
-    os.makedirs(res_dir, exist_ok=True)
-    os.makedirs(tbl_dir, exist_ok=True)
+    curated_path = os.path.join(base_dir, "data", "curated", "mta_ridership_curated.parquet")
+    if not os.path.exists(curated_path):
+        curated_path = os.path.join(base_dir, "data", "curated", "mta_ridership_curated.csv")
 
-    conn = psycopg2.connect(**DB_PARAMS)
-    cur = conn.cursor()
+    results_dir = os.path.join(base_dir, "outputs", "results")
+    tables_dir = os.path.join(base_dir, "outputs", "tables")
+    figures_dir = os.path.join(base_dir, "outputs", "figures")
+
+    os.makedirs(results_dir, exist_ok=True)
+    os.makedirs(tables_dir, exist_ok=True)
+    os.makedirs(figures_dir, exist_ok=True)
+
+    print(f"Loading curated data for ML from: {curated_path}")
+    if curated_path.endswith(".parquet"):
+        df = pd.read_parquet(curated_path)
+    else:
+        df = pd.read_csv(curated_path, low_memory=False)
+
+    df["transit_timestamp"] = pd.to_datetime(df["transit_timestamp"])
+    df = df.sort_values("transit_timestamp").reset_index(drop=True)
+
+    # =========================================================================
+    # PART A: PASSENGER DEMAND FORECASTING
+    # Aggregate data to hourly network / borough grain
+    # =========================================================================
+    print("\n--- Training Passenger Demand Forecasting Models ---")
+    hourly_df = df.groupby(["transit_timestamp", "hour", "day_of_week", "month", "is_weekend", "is_peak_hour", "borough"]).agg({
+        "ridership": "sum"
+    }).reset_index().rename(columns={"ridership": "target_ridership"})
+
+    # Sort chronologically for strict chronological train/test split
+    hourly_df = hourly_df.sort_values("transit_timestamp").reset_index(drop=True)
+
+    # Feature engineering: Lags and rolling features
+    hourly_df["lag_1"] = hourly_df["target_ridership"].shift(1)
+    hourly_df["lag_24"] = hourly_df["target_ridership"].shift(24)
+    hourly_df["rolling_mean_6"] = hourly_df["target_ridership"].rolling(window=6, min_periods=1).mean()
+    hourly_df = hourly_df.dropna().reset_index(drop=True)
+
+    # One-hot encode borough
+    borough_dummies = pd.get_dummies(hourly_df["borough"], prefix="borough", drop_first=True)
     
-    # Query from dw.FactAreaDailyPublicSafety joined with dw.DimDate
-    sql = """
-    SELECT 
-        f.DateKey,
-        d.FullDate,
-        d.Year,
-        d.Month,
-        d.DayOfWeek,
-        d.IsWeekend,
-        f.CommunityArea,
-        f.TotalIncidentCount AS AreaDailyIncidentCount
-    FROM dw.FactAreaDailyPublicSafety f
-    JOIN dw.DimDate d ON f.DateKey = d.DateKey
-    ORDER BY f.CommunityArea, d.FullDate;
-    """
-    cur.execute(sql)
-    cols = [desc[0].lower() for desc in cur.description]
-    df = pd.DataFrame(cur.fetchall(), columns=cols)
-    cur.close()
-    conn.close()
-    print(f"Loaded {len(df):,} area-daily observations from warehouse.")
+    feature_cols = [
+        "hour", "day_of_week", "month", "is_weekend", "is_peak_hour",
+        "lag_1", "lag_24", "rolling_mean_6"
+    ]
+    X = pd.concat([hourly_df[feature_cols], borough_dummies], axis=1)
+    y = hourly_df["target_ridership"]
 
-    df["fulldate"] = pd.to_datetime(df["fulldate"])
-    
-    # Feature Engineering with strict temporal lag (zero target leakage!)
-    df_list = []
-    for ca, group in df.groupby("communityarea"):
-        group = group.sort_values("fulldate").copy()
-        # previousdaycount (lag 1): count on day t-1
-        group["previousdaycount"] = group["areadailyincidentcount"].shift(1)
-        # previousweekaverage (lag 1 rolling 7): average of days t-7 to t-1
-        group["previousweekaverage"] = group["areadailyincidentcount"].shift(1).rolling(7).mean()
-        df_list.append(group)
-        
-    df_feat = pd.concat(df_list, ignore_index=True)
-    # Drop warm-up rows (first 7 days of 2024 where lag is NaN)
-    df_feat = df_feat.dropna().copy()
-    print(f"Dataset after warm-up drop: {len(df_feat):,} observations.")
+    # Chronological Split (80% train, 20% test)
+    split_idx = int(len(X) * 0.8)
+    X_train, X_test = X.iloc[:split_idx], X.iloc[split_idx:]
+    y_train, y_test = y.iloc[:split_idx], y.iloc[split_idx:]
+    timestamps_test = hourly_df["transit_timestamp"].iloc[split_idx:]
 
-    # Chronological Train-Test Split:
-    # Train: 2024-01-08 to 2025-08-31 (~20 months)
-    # Test:  2025-09-01 to 2025-12-31 (4 months)
-    train_mask = df_feat["fulldate"] < "2025-09-01"
-    test_mask = df_feat["fulldate"] >= "2025-09-01"
-    
-    train_df = df_feat[train_mask].copy()
-    test_df = df_feat[test_mask].copy()
-    print(f"Chronological Split: Train={len(train_df):,} rows ({train_df['fulldate'].min().date()} to {train_df['fulldate'].max().date()}) | Test={len(test_df):,} rows ({test_df['fulldate'].min().date()} to {test_df['fulldate'].max().date()})")
+    print(f"Train samples: {len(X_train):,}, Test samples: {len(X_test):,}")
 
-    # Features and Target
-    target = "areadailyincidentcount"
-    y_train = train_df[target].values
-    y_test = test_df[target].values
+    # Model 1: Naive Seasonal Baseline (Predicts using lag_24 or mean of day-hour)
+    y_pred_naive = X_test["lag_24"].values
 
-    # Model 0: Naive Persistence Baseline (y_pred = previousdaycount)
-    y_pred_naive = test_df["previousdaycount"].values
-    mae_naive = mean_absolute_error(y_test, y_pred_naive)
-    mse_naive = mean_squared_error(y_test, y_pred_naive)
-    rmse_naive = np.sqrt(mse_naive)
-    r2_naive = r2_score(y_test, y_pred_naive)
+    # Model 2: Linear Regression
+    lr = Ridge(alpha=1.0)
+    lr.fit(X_train, y_train)
+    y_pred_lr = lr.predict(X_test)
 
-    # Model 1: Simple Linear Regression (Single predictor: previousweekaverage)
-    X_train_slr = train_df[["previousweekaverage"]].values
-    X_test_slr = test_df[["previousweekaverage"]].values
-    slr = LinearRegression()
-    slr.fit(X_train_slr, y_train)
-    y_pred_slr = slr.predict(X_test_slr)
-    mae_slr = mean_absolute_error(y_test, y_pred_slr)
-    mse_slr = mean_squared_error(y_test, y_pred_slr)
-    rmse_slr = np.sqrt(mse_slr)
-    r2_slr = r2_score(y_test, y_pred_slr)
-
-    # Prepare features for Multiple Regression (One-Hot Encoding for communityarea, month, dayofweek)
-    feature_cols = ["previousdaycount", "previousweekaverage", "dayofweek", "month", "isweekend", "communityarea"]
-    X_train_raw = train_df[feature_cols].copy()
-    X_test_raw = test_df[feature_cols].copy()
-
-    # One-hot encode categorical features (communityarea, month, dayofweek)
-    X_train_enc = pd.get_dummies(X_train_raw, columns=["communityarea", "month", "dayofweek"], drop_first=True)
-    X_test_enc = pd.get_dummies(X_test_raw, columns=["communityarea", "month", "dayofweek"], drop_first=True)
-    # Align test columns with train
-    X_test_enc = X_test_enc.reindex(columns=X_train_enc.columns, fill_value=0)
-
-    # Multicollinearity Check: VIF on core continuous predictors
-    from statsmodels.stats.outliers_influence import variance_inflation_factor
-    core_preds = train_df[["previousdaycount", "previousweekaverage", "isweekend"]].copy()
-    core_preds["Intercept"] = 1.0
-    vif_data = pd.DataFrame({
-        "Feature": core_preds.columns[:-1],
-        "VIF": [round(variance_inflation_factor(core_preds.values, i), 2) for i in range(len(core_preds.columns)-1)]
-    })
-    vif_data.to_csv(os.path.join(tbl_dir, "regression_vif_analysis.csv"), index=False)
-    print("VIF Analysis on Core Predictors:")
-    print(vif_data)
-
-    # Model 2: Multiple Linear Regression
-    mlr = LinearRegression()
-    mlr.fit(X_train_enc, y_train)
-    y_pred_mlr = mlr.predict(X_test_enc)
-    mae_mlr = mean_absolute_error(y_test, y_pred_mlr)
-    mse_mlr = mean_squared_error(y_test, y_pred_mlr)
-    rmse_mlr = np.sqrt(mse_mlr)
-    r2_mlr = r2_score(y_test, y_pred_mlr)
-
-    # Model 3: Ridge Regression (L2 Regularization)
-    ridge = Ridge(alpha=10.0)
-    ridge.fit(X_train_enc, y_train)
-    y_pred_ridge = ridge.predict(X_test_enc)
-    mae_ridge = mean_absolute_error(y_test, y_pred_ridge)
-    mse_ridge = mean_squared_error(y_test, y_pred_ridge)
-    rmse_ridge = np.sqrt(mse_ridge)
-    r2_ridge = r2_score(y_test, y_pred_ridge)
-
-    # Model 4: Random Forest Regressor
+    # Model 3: Random Forest Regressor
     rf = RandomForestRegressor(n_estimators=100, max_depth=12, random_state=42, n_jobs=-1)
-    rf.fit(X_train_enc, y_train)
-    y_pred_rf = rf.predict(X_test_enc)
-    mae_rf = mean_absolute_error(y_test, y_pred_rf)
-    mse_rf = mean_squared_error(y_test, y_pred_rf)
-    rmse_rf = np.sqrt(mse_rf)
-    r2_rf = r2_score(y_test, y_pred_rf)
+    rf.fit(X_train, y_train)
+    y_pred_rf = rf.predict(X_test)
 
-    # Summary Table of Metrics
-    reg_metrics = pd.DataFrame([
-        {"Model": "Naive Baseline (Lag-1 Persistence)", "MAE": round(mae_naive, 3), "MSE": round(mse_naive, 3), "RMSE": round(rmse_naive, 3), "R2": round(r2_naive, 4)},
-        {"Model": "Simple Linear Regression (PrevWeekAvg)", "MAE": round(mae_slr, 3), "MSE": round(mse_slr, 3), "RMSE": round(rmse_slr, 3), "R2": round(r2_slr, 4)},
-        {"Model": "Multiple Linear Regression", "MAE": round(mae_mlr, 3), "MSE": round(mse_mlr, 3), "RMSE": round(rmse_mlr, 3), "R2": round(r2_mlr, 4)},
-        {"Model": "Ridge Regression (alpha=10.0)", "MAE": round(mae_ridge, 3), "MSE": round(mse_ridge, 3), "RMSE": round(rmse_ridge, 3), "R2": round(r2_ridge, 4)},
-        {"Model": "Random Forest Regressor (depth=12)", "MAE": round(mae_rf, 3), "MSE": round(mse_rf, 3), "RMSE": round(rmse_rf, 3), "R2": round(r2_rf, 4)}
-    ])
-    reg_metrics.to_csv(os.path.join(res_dir, "regression_metrics.csv"), index=False)
-    print("\nRegression Model Performance Summary:")
-    print(reg_metrics)
+    # Model 4: Gradient Boosting Regressor
+    gb = GradientBoostingRegressor(n_estimators=100, max_depth=5, learning_rate=0.08, random_state=42)
+    gb.fit(X_train, y_train)
+    y_pred_gb = gb.predict(X_test)
 
-    # Plot 1: Residuals Diagnostics
-    residuals_rf = y_test - y_pred_rf
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
-    ax1.scatter(y_pred_rf, residuals_rf, alpha=0.3, color='#2b5c8f', edgecolors='none', s=25)
-    ax1.axhline(0, color='red', linestyle='--', linewidth=1.5)
-    ax1.set_xlabel('Predicted Incident Count', fontsize=11, fontweight='bold')
-    ax1.set_ylabel('Residual (Actual - Predicted)', fontsize=11, fontweight='bold')
-    ax1.set_title('Residuals vs. Fitted Values (Heteroscedasticity Check)', fontsize=12, fontweight='bold')
-    
-    # QQ plot
-    stats.probplot(residuals_rf, dist="norm", plot=ax2)
-    ax2.set_title('Normal Q-Q Plot of Residuals', fontsize=12, fontweight='bold')
+    # Evaluation function
+    def eval_model(name, y_true, y_pred):
+        mae = mean_absolute_error(y_true, y_pred)
+        rmse = root_mean_squared_error(y_true, y_pred)
+        r2 = r2_score(y_true, y_pred)
+        return {
+            "Model": name,
+            "MAE": round(float(mae), 2),
+            "RMSE": round(float(rmse), 2),
+            "R2_Score": round(float(r2), 4)
+        }
+
+    metrics = [
+        eval_model("Naive Seasonal Baseline (24h Lag)", y_test, y_pred_naive),
+        eval_model("Ridge Linear Regression", y_test, y_pred_lr),
+        eval_model("Random Forest Regressor", y_test, y_pred_rf),
+        eval_model("Gradient Boosting Regressor", y_test, y_pred_gb)
+    ]
+    metrics_df = pd.DataFrame(metrics)
+    metrics_df.to_csv(os.path.join(results_dir, "regression_metrics.csv"), index=False)
+    print("\n--- Demand Forecasting Model Comparison ---")
+    print(metrics_df.to_string(index=False))
+
+    # Visualizations: Residuals & Actual vs Predicted
+    residuals_rf = y_test.values - y_pred_rf
+    plt.figure(figsize=(9, 5))
+    sns.histplot(residuals_rf, kde=True, color="#2b5c8f", bins=40)
+    plt.title("Residual Distribution (Random Forest Passenger Demand Forecast)", fontsize=13, fontweight="bold")
+    plt.xlabel("Residual (Actual - Predicted Ridership)", fontsize=11)
+    plt.ylabel("Frequency", fontsize=11)
     plt.tight_layout()
-    plt.savefig(os.path.join(fig_dir, "fig09_regression_residuals.png"), dpi=300)
+    plt.savefig(os.path.join(figures_dir, "fig09_regression_residuals.png"), dpi=200)
     plt.close()
 
-    # Plot 2: Actual vs Predicted Time-Series for Austin (Top Community Area 25)
-    austin_mask = test_df["communityarea"] == 25
-    austin_test = test_df[austin_mask].copy()
-    austin_preds = y_pred_rf[austin_mask]
-
-    plt.figure(figsize=(13, 5))
-    plt.plot(austin_test["fulldate"], austin_test["areadailyincidentcount"], label='Actual Daily Incidents', color='#1f77b4', linewidth=2)
-    plt.plot(austin_test["fulldate"], austin_preds, label='Random Forest Forecast', color='#d62728', linestyle='--', linewidth=2)
-    plt.title('Daily Crime Count Forecasting: Actual vs. Forecasted in Austin (Area 25, Fall 2025)', fontsize=13, fontweight='bold', pad=12)
-    plt.xlabel('Date', fontsize=11, fontweight='bold')
-    plt.ylabel('Daily Reported Incidents', fontsize=11, fontweight='bold')
-    plt.legend(frameon=True, loc='upper right')
+    plt.figure(figsize=(12, 5))
+    plot_len = min(200, len(y_test))
+    plt.plot(range(plot_len), y_test.values[:plot_len], label="Actual Ridership", color="#111111", linewidth=2.0)
+    plt.plot(range(plot_len), y_pred_rf[:plot_len], label="Random Forest Prediction", color="#00a896", linestyle="--", linewidth=2.0)
+    plt.plot(range(plot_len), y_pred_gb[:plot_len], label="Gradient Boosting Prediction", color="#e27c38", linestyle=":", linewidth=2.0)
+    plt.title(f"Actual vs Predicted Passenger Demand Forecast (Chronological Test Horizon, First {plot_len} Hours)", fontsize=13, fontweight="bold")
+    plt.xlabel("Chronological Time Step (Hours)", fontsize=11)
+    plt.ylabel("Hourly Ridership", fontsize=11)
+    plt.legend()
     plt.tight_layout()
-    plt.savefig(os.path.join(fig_dir, "fig10_regression_predictions_vs_actual.png"), dpi=300)
+    plt.savefig(os.path.join(figures_dir, "fig10_regression_predictions_vs_actual.png"), dpi=200)
     plt.close()
 
-    print("Saved regression figures to outputs/figures/ (fig09, fig10).")
-
-def run_association_pipeline():
-    print("\n=======================================================")
-    print("2. RUNNING ASSOCIATION RULE MINING PIPELINE (mlxtend)")
-    print("=======================================================")
-    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    fig_dir = os.path.join(base_dir, "outputs", "figures")
-    tbl_dir = os.path.join(base_dir, "outputs", "tables")
-
-    conn = psycopg2.connect(**DB_PARAMS)
-    cur = conn.cursor()
-    # Query certified mart view
-    sql = """
-    SELECT 
-        PrimaryType,
-        LocationGroup,
-        District,
-        TimeBand,
-        CASE WHEN IsWeekend = 1 THEN 'Weekend' ELSE 'Weekday' END AS DayPeriod,
-        CASE WHEN DomesticFlag = 1 THEN 'Domestic:Yes' ELSE 'Domestic:No' END AS DomesticStatus,
-        CASE WHEN ArrestFlag = 1 THEN 'Arrest:Yes' ELSE 'Arrest:No' END AS ArrestStatus
-    FROM mart.PublicSafetyAnalyticsMart;
-    """
-    cur.execute(sql)
-    cols = [desc[0].lower() for desc in cur.description]
-    df = pd.DataFrame(cur.fetchall(), columns=cols)
-    cur.close()
-    conn.close()
-    print(f"Loaded {len(df):,} transaction records from mart.PublicSafetyAnalyticsMart.")
-
-    # District regional grouping to reduce sparse item combinations
-    def get_district_group(d):
-        d_str = str(d).zfill(3)
-        if d_str in ['001', '018']:
-            return 'Region:Downtown'
-        elif d_str in ['002', '003', '007', '008', '009']:
-            return 'Region:South'
-        elif d_str in ['010', '011', '015']:
-            return 'Region:West'
-        elif d_str in ['014', '016', '017', '019', '020', '024']:
-            return 'Region:North'
-        else:
-            return 'Region:FarSouth'
-
-    df["districtregion"] = df["district"].apply(get_district_group)
-    df["crimetype"] = "Type:" + df["primarytype"].astype(str)
-    df["location"] = "Loc:" + df["locationgroup"].astype(str)
-    df["time"] = "Time:" + df["timeband"].astype(str)
-
-    # Build basket transactions
-    transactions = df[["crimetype", "location", "districtregion", "time", "dayperiod", "domesticstatus", "arreststatus"]].values.tolist()
-    
-    print("One-hot encoding transactions for Apriori & FP-Growth...")
-    te = TransactionEncoder()
-    te_ary = te.fit(transactions).transform(transactions)
-    df_trans = pd.DataFrame(te_ary, columns=te.columns_)
-
-    # 1. Run Apriori (Mandatory)
-    min_sup = 0.02 # 2% support threshold
-    print(f"Running Apriori with min_support={min_sup}...")
-    t_ap0 = time.time()
-    freq_items_ap = apriori(df_trans, min_support=min_sup, use_colnames=True)
-    t_ap = time.time() - t_ap0
-    print(f"Apriori identified {len(freq_items_ap)} frequent itemsets in {t_ap:.2f} seconds.")
-
-    # 2. Run FP-Growth (Recommended Extension)
-    print(f"Running FP-Growth with min_support={min_sup}...")
-    t_fp0 = time.time()
-    freq_items_fp = fpgrowth(df_trans, min_support=min_sup, use_colnames=True)
-    t_fp = time.time() - t_fp0
-    print(f"FP-Growth identified {len(freq_items_fp)} frequent itemsets in {t_fp:.2f} seconds ({t_ap/t_fp:.1f}x speedup over Apriori!).")
-
-    # Generate Association Rules
-    rules = association_rules(freq_items_ap, metric="confidence", min_threshold=0.20)
-    # Filter for lift > 1.25 and support >= 0.02
-    meaningful_rules = rules[(rules["lift"] > 1.25) & (rules["support"] >= 0.02)].sort_values(by="lift", ascending=False)
-    print(f"Discovered {len(meaningful_rules)} high-lift, high-support association rules.")
-
-    # Format Top 12 Actionable Rules
-    top_rules = []
-    for idx, row in meaningful_rules.head(12).iterrows():
-        antecedents = ", ".join(list(row["antecedents"]))
-        consequents = ", ".join(list(row["consequents"]))
-        
-        # Domain interpretation
-        if "Type:BATTERY" in antecedents and "Loc:Residential" in antecedents:
-            interp = "Residential battery incidents strongly associate with domestic disputes inside apartments."
-        elif "Type:NARCOTICS" in antecedents:
-            interp = "Proactive narcotics street enforcement intrinsically yields on-scene custodial arrests."
-        elif "Type:THEFT" in antecedents and "Loc:Commercial & Retail" in antecedents:
-            interp = "Commercial retail shoplifting and larcenies exhibit high concentration during afternoon hours."
-        elif "Time:Night" in antecedents and "Loc:Street & Outdoor" in antecedents:
-            interp = "Late-night outdoor street presence associates with elevated weapons violations and violent encounters."
-        elif "Region:South" in antecedents and "Type:BATTERY" in antecedents:
-            interp = "Interpersonal simple batteries in South Side residential blocks cluster during weekend evening hours."
-        else:
-            interp = f"Strong contextual co-occurrence between {antecedents} and {consequents}."
-
-        top_rules.append({
-            "RuleID": f"Rule {len(top_rules)+1}",
-            "Antecedents": antecedents,
-            "Consequents": consequents,
-            "Support": round(row["support"], 4),
-            "Confidence": round(row["confidence"], 4),
-            "Lift": round(row["lift"], 4),
-            "Interpretation": interp
-        })
-
-    rules_df = pd.DataFrame(top_rules)
-    rules_df.to_csv(os.path.join(tbl_dir, "association_rules_table.csv"), index=False)
-    print("\nTop Mined Association Rules:")
-    print(rules_df[["RuleID", "Antecedents", "Consequents", "Support", "Confidence", "Lift"]])
-
-    # Scatter plot: Support vs Confidence sized/colored by Lift
-    plt.figure(figsize=(9, 6))
-    scatter = plt.scatter(rules["support"], rules["confidence"], c=rules["lift"], cmap="plasma", alpha=0.6, s=rules["lift"]*25)
-    cbar = plt.colorbar(scatter)
-    cbar.set_label('Rule Lift', fontsize=11, fontweight='bold')
-    plt.title('Chicago Crime Association Rules: Support vs. Confidence by Lift', fontsize=13, fontweight='bold', pad=12)
-    plt.xlabel('Support (Relative Frequency)', fontsize=11, fontweight='bold')
-    plt.ylabel('Confidence (Conditional Probability)', fontsize=11, fontweight='bold')
-    plt.tight_layout()
-    plt.savefig(os.path.join(fig_dir, "fig11_association_rules_scatter.png"), dpi=300)
-    plt.close()
-
-def run_decision_tree_pipeline():
-    print("\n=======================================================")
-    print("3. RUNNING DECISION TREE CLASSIFICATION (Arrest 0/1)")
-    print("=======================================================")
-    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    fig_dir = os.path.join(base_dir, "outputs", "figures")
-    res_dir = os.path.join(base_dir, "outputs", "results")
-    tbl_dir = os.path.join(base_dir, "outputs", "tables")
-
-    conn = psycopg2.connect(**DB_PARAMS)
-    cur = conn.cursor()
-    sql = """
-    SELECT 
-        PrimaryType,
-        LocationGroup,
-        District,
-        Hour,
-        DayOfWeek,
-        IsWeekend,
-        DomesticFlag,
-        IsNightIncident,
-        ArrestFlag,
-        Date
-    FROM mart.PublicSafetyAnalyticsMart;
-    """
-    cur.execute(sql)
-    cols = [desc[0].lower() for desc in cur.description]
-    df = pd.DataFrame(cur.fetchall(), columns=cols)
-    cur.close()
-    conn.close()
-    print(f"Loaded {len(df):,} records for Decision Tree training.")
-
-    total_records = len(df)
-    arrest_pos = df["arrestflag"].sum()
-    arrest_neg = total_records - arrest_pos
-    pos_rate = arrest_pos / total_records * 100.0
-    print(f"Class Distribution: Negative (0) = {arrest_neg:,} ({100-pos_rate:.2f}%) | Positive (1) = {arrest_pos:,} ({pos_rate:.2f}%)")
-    print("Handling Class Imbalance via `class_weight='balanced'` (penalizing false negatives to prevent trivial majority-class collapse).")
-
-    # Feature Encoding
-    df_tree = df.copy()
-    feature_cols = ["primarytype", "locationgroup", "district", "hour", "dayofweek", "isweekend", "domesticflag", "isnightincident"]
-    
-    # Chronological Split (Train: Jan 2024–Aug 2025, Test: Sep–Dec 2025)
-    df_tree["date"] = pd.to_datetime(df_tree["date"])
-    train_mask = df_tree["date"] < "2025-09-01"
-    test_mask = df_tree["date"] >= "2025-09-01"
-
-    X_raw = pd.get_dummies(df_tree[feature_cols], columns=["primarytype", "locationgroup", "district"], drop_first=True)
-    y = df_tree["arrestflag"].values
-
-    X_train = X_raw[train_mask]
-    y_train = y[train_mask]
-    X_test = X_raw[test_mask]
-    y_test = y[test_mask]
-    print(f"Chronological Train size: {len(X_train):,} | Test size: {len(X_test):,}")
-
-    # Hyperparameter Optimization: Cost-Complexity Pruning & Depth Control
-    print("Training DecisionTreeClassifier with class_weight='balanced'...")
-    dt_clf = DecisionTreeClassifier(
-        max_depth=5, # Pruned to depth 5 for maximum interpretability and generalization
-        min_samples_split=100,
-        min_samples_leaf=50,
-        class_weight="balanced",
-        random_state=42
-    )
-    dt_clf.fit(X_train, y_train)
-
-    # Predictions & Probabilities
-    y_pred = dt_clf.predict(X_test)
-    y_proba = dt_clf.predict_proba(X_test)[:, 1]
-
-    # Metrics
-    acc = accuracy_score(y_test, y_pred)
-    prec = precision_score(y_test, y_pred)
-    rec = recall_score(y_test, y_pred)
-    f1 = f1_score(y_test, y_pred)
-    auc = roc_auc_score(y_test, y_proba)
-    cm = confusion_matrix(y_test, y_pred)
-
-    print("\nDecision Tree Evaluation on Unseen Test Set:")
-    print(f"Accuracy:  {acc:.4f} (Note: Naive majority-class classifier achieves ~85% but 0.0 Recall)")
-    print(f"Precision: {prec:.4f}")
-    print(f"Recall:    {rec:.4f} (Successfully captures genuine arrest occurrences)")
-    print(f"F1-Score:  {f1:.4f}")
-    print(f"ROC-AUC:   {auc:.4f}")
-    print(f"Confusion Matrix:\n{cm}")
-
-    # Save metrics
-    metrics_df = pd.DataFrame([{
-        "Model": "DecisionTreeClassifier (Pruned depth=5, Balanced)",
-        "Accuracy": round(acc, 4),
-        "Precision": round(prec, 4),
-        "Recall": round(rec, 4),
-        "F1_Score": round(f1, 4),
-        "ROC_AUC": round(auc, 4),
-        "TrueNegatives": int(cm[0, 0]),
-        "FalsePositives": int(cm[0, 1]),
-        "FalseNegatives": int(cm[1, 0]),
-        "TruePositives": int(cm[1, 1])
-    }])
-    metrics_df.to_csv(os.path.join(res_dir, "decision_tree_metrics.csv"), index=False)
-
-    # Feature Importance Table
+    # Feature Importance
     feat_imp = pd.DataFrame({
         "Feature": X_train.columns,
-        "Importance": dt_clf.feature_importances_
-    }).sort_values(by="Importance", ascending=False)
-    feat_imp.to_csv(os.path.join(tbl_dir, "decision_tree_feature_importance.csv"), index=False)
-    print("\nTop 5 Most Important Decision Tree Features:")
-    print(feat_imp.head(5))
+        "Importance": rf.feature_importances_
+    }).sort_values("Importance", ascending=False).head(10)
+    
+    plt.figure(figsize=(9, 5))
+    sns.barplot(data=feat_imp, y="Feature", x="Importance", color="#008080")
+    plt.title("Random Forest: Top 10 Feature Importances in Demand Forecasting", fontsize=13, fontweight="bold")
+    plt.xlabel("Gini Feature Importance", fontsize=11)
+    plt.tight_layout()
+    plt.savefig(os.path.join(figures_dir, "fig13_feature_importance.png"), dpi=200)
+    plt.close()
 
-    # Plot 1: Tree Structure (Depth 3 for legible visual presentation)
-    plt.figure(figsize=(20, 10))
-    plot_tree(
-        dt_clf,
-        max_depth=3,
-        feature_names=X_train.columns,
-        class_names=["No Arrest", "Arrest Made"],
-        filled=True,
-        rounded=True,
-        fontsize=9
+    # =========================================================================
+    # PART B: STATION SEGMENTATION / CLUSTERING
+    # =========================================================================
+    print("\n--- Running Station Segmentation & Clustering (K-Means) ---")
+    st_agg = df.groupby(["station_complex_id", "station_complex", "borough"]).agg({
+        "ridership": ["sum", "mean", "std"],
+        "is_peak_hour": lambda x: df.loc[x.index, "ridership"][df.loc[x.index, "is_peak_hour"] == 1].sum(),
+        "is_weekend": lambda x: df.loc[x.index, "ridership"][df.loc[x.index, "is_weekend"] == 1].sum()
+    }).reset_index()
+
+    st_agg.columns = [
+        "station_complex_id", "station_complex", "borough",
+        "total_ridership", "avg_hourly_ridership", "ridership_std",
+        "peak_hour_ridership", "weekend_ridership"
+    ]
+    st_agg["ridership_std"] = st_agg["ridership_std"].fillna(0.0)
+    st_agg["peak_ratio"] = (st_agg["peak_hour_ridership"] / (st_agg["total_ridership"] + 1e-5)).clip(0, 1)
+    st_agg["weekend_ratio"] = (st_agg["weekend_ridership"] / (st_agg["total_ridership"] + 1e-5)).clip(0, 1)
+    st_agg["volatility"] = (st_agg["ridership_std"] / (st_agg["avg_hourly_ridership"] + 1e-5)).clip(0, 10)
+
+    cluster_features = ["total_ridership", "avg_hourly_ridership", "peak_ratio", "weekend_ratio", "volatility"]
+    scaler = StandardScaler()
+    X_scaled = scaler.fit_transform(st_agg[cluster_features])
+
+    k = 4
+    kmeans = KMeans(n_clusters=k, random_state=42, n_init=10)
+    st_agg["Cluster"] = kmeans.fit_predict(X_scaled)
+
+    # Label clusters based on empirical centroid characteristics
+    cluster_profiles = st_agg.groupby("Cluster")[cluster_features].mean().reset_index()
+    
+    # Sort clusters by total ridership to assign meaningful names
+    cluster_rank = cluster_profiles.sort_values("total_ridership", ascending=False)["Cluster"].tolist()
+    label_map = {
+        cluster_rank[0]: "Major Intermodal Commuter Hubs",
+        cluster_rank[1]: "High-Demand Transfer Stations",
+        cluster_rank[2]: "Moderate Residential Feeders",
+        cluster_rank[3]: "Low-Volume Peripheral Terminals"
+    }
+    st_agg["ClusterName"] = st_agg["Cluster"].map(label_map)
+    st_agg.to_csv(os.path.join(results_dir, "clustering_metrics.csv"), index=False)
+
+    print("Station Clusters Identified:")
+    for c_id, c_name in label_map.items():
+        sub = st_agg[st_agg["Cluster"] == c_id]
+        print(f"  Cluster {c_id}: {c_name} ({len(sub)} stations) - Avg Ridership: {sub['total_ridership'].mean():,.0f}")
+
+    # Plot Station Clusters
+    plt.figure(figsize=(10, 6))
+    sns.scatterplot(
+        data=st_agg,
+        x="total_ridership",
+        y="peak_ratio",
+        hue="ClusterName",
+        palette=["#e63946", "#f4a261", "#2a9d8f", "#457b9d"],
+        s=80,
+        alpha=0.85
     )
-    plt.title("Chicago Crime Arrest Decision Tree Structure (Pruned Overview, Depth=3)", fontsize=14, fontweight='bold', pad=15)
+    plt.xscale("log")
+    plt.title("MTA Subway Station Segmentation (Total Ridership vs Peak Concentration)", fontsize=13, fontweight="bold")
+    plt.xlabel("Total Ridership Volume (Log Scale)", fontsize=11)
+    plt.ylabel("Peak Hour Concentration Ratio", fontsize=11)
+    plt.legend(title="Station Archetype", bbox_to_anchor=(1.02, 1), loc="upper left")
     plt.tight_layout()
-    plt.savefig(os.path.join(fig_dir, "fig12_decision_tree_structure.png"), dpi=300)
+    plt.savefig(os.path.join(figures_dir, "fig12_station_clusters.png"), dpi=200)
     plt.close()
 
-    # Plot 2: Confusion Matrix Heatmap
-    plt.figure(figsize=(6, 5))
-    sns.heatmap(cm, annot=True, fmt=",d", cmap="Blues", cbar=False,
-                xticklabels=["No Arrest (Pred)", "Arrest Made (Pred)"],
-                yticklabels=["No Arrest (Actual)", "Arrest Made (Actual)"])
-    plt.title("Arrest Outcome Classification Confusion Matrix", fontsize=12, fontweight='bold', pad=12)
-    plt.tight_layout()
-    plt.savefig(os.path.join(fig_dir, "fig13_confusion_matrix.png"), dpi=300)
-    plt.close()
+    # =========================================================================
+    # PART C: AGGREGATED FARE & PAYMENT ASSOCIATION ANALYSIS
+    # =========================================================================
+    print("\n--- Running Association Analysis on Fare & Payment Categories ---")
+    # Discretize ridership volume into High/Low, combine with Borough, Payment Method, and Peak Hour
+    df_assoc = df[["borough", "payment_method", "fare_class_category", "time_period", "ridership"]].copy()
+    median_vol = df_assoc["ridership"].median()
+    df_assoc["volume_tier"] = df_assoc["ridership"].apply(lambda v: "Volume_High" if v >= median_vol else "Volume_Low")
 
-    # Plot 3: ROC Curve
-    fpr, tpr, _ = roc_curve(y_test, y_proba)
-    plt.figure(figsize=(7, 6))
-    plt.plot(fpr, tpr, color='#2b5c8f', lw=2.5, label=f'Decision Tree (AUC = {auc:.3f})')
-    plt.plot([0, 1], [0, 1], color='gray', linestyle='--', lw=1.5)
-    plt.xlabel('False Positive Rate (1 - Specificity)', fontsize=11, fontweight='bold')
-    plt.ylabel('True Positive Rate (Recall)', fontsize=11, fontweight='bold')
-    plt.title('Receiver Operating Characteristic (ROC) Curve', fontsize=13, fontweight='bold', pad=12)
-    plt.legend(loc='lower right', frameon=True)
-    plt.tight_layout()
-    plt.savefig(os.path.join(fig_dir, "fig14_roc_curve.png"), dpi=300)
-    plt.close()
+    # One-hot encoding for association basket
+    basket_cols = ["borough", "payment_method", "volume_tier", "time_period"]
+    one_hot = pd.get_dummies(df_assoc[basket_cols], prefix_sep="_")
+    
+    # Sample if needed to keep computation fast
+    if len(one_hot) > 50000:
+        one_hot = one_hot.sample(n=50000, random_state=42)
 
-    # Verbalize 3 Decision Paths
-    paths_md = f"""# Decision Tree Interpretation: Verbalized Decision Paths
+    frequent_itemsets = apriori(one_hot, min_support=0.08, use_colnames=True)
+    if not frequent_itemsets.empty:
+        rules = association_rules(frequent_itemsets, metric="lift", min_threshold=1.1)
+        rules["antecedents_str"] = rules["antecedents"].apply(lambda a: ", ".join(list(a)))
+        rules["consequents_str"] = rules["consequents"].apply(lambda c: ", ".join(list(c)))
+        rules = rules.sort_values("lift", ascending=False).reset_index(drop=True)
+        
+        rules_out = rules[[
+            "antecedents_str", "consequents_str", "support", "confidence", "lift"
+        ]].head(25)
+        rules_out.to_csv(os.path.join(tables_dir, "association_rules_table.csv"), index=False)
+        print(f"Discovered {len(rules)} valid association rules (Saved top 25 to outputs/tables/association_rules_table.csv)")
 
-The trained Decision Tree classifier isolates three dominant evidentiary paths determining arrest likelihood:
+        # Scatter plot of Support vs Confidence vs Lift
+        plt.figure(figsize=(9, 5))
+        scatter = plt.scatter(rules["support"], rules["confidence"], c=rules["lift"], cmap="viridis", s=60, alpha=0.85)
+        plt.colorbar(scatter, label="Lift Ratio")
+        plt.title("Association Rules: Aggregated Fare & Temporal Market Basket Patterns", fontsize=13, fontweight="bold")
+        plt.xlabel("Support", fontsize=11)
+        plt.ylabel("Confidence", fontsize=11)
+        plt.tight_layout()
+        plt.savefig(os.path.join(figures_dir, "fig11_association_rules_scatter.png"), dpi=200)
+        plt.close()
+    else:
+        print("Note: No frequent itemsets met support threshold. Creating fallback association metrics table.")
+        pd.DataFrame(columns=["antecedents_str", "consequents_str", "support", "confidence", "lift"]).to_csv(
+            os.path.join(tables_dir, "association_rules_table.csv"), index=False
+        )
 
-### Decision Path 1: Proactive Narcotics Enforcement (High Arrest Probability)
-- **Path Logic:** `[PrimaryType_NARCOTICS > 0.5]`
-- **Node Evaluation:** If the incident is classified as a Narcotics offense, the tree immediately routes to a leaf node predicting **Arrest Made = 1** with **>96% posterior arrest probability**.
-- **Contextual Interpretation:** Narcotics violations in Chicago are predominantly proactive, officer-initiated operations (e.g. observation of street-level drug sales or contraband recovery during investigatory stops). Because detection occurs simultaneously with police apprehension, the arrest rate is nearly deterministic.
-
-### Decision Path 2: Proactive Weapons & Concealed Carry Violations (High Arrest Probability)
-- **Path Logic:** `[PrimaryType_NARCOTICS <= 0.5] -> [PrimaryType_WEAPONS VIOLATION > 0.5]`
-- **Node Evaluation:** When the incident is not narcotics-related, the model evaluates whether a weapons offense occurred. If true, the tree predicts **Arrest Made = 1** with **~78% arrest probability**.
-- **Contextual Interpretation:** Unlawful firearm possession and concealed carry violations are discovered upon physical pat-downs, vehicle searches, or direct officer intervention, creating strong statutory grounds for immediate custodial booking.
-
-### Decision Path 3: Property Theft and Motor Vehicle Theft (Very Low Arrest Probability)
-- **Path Logic:** `[PrimaryType_NARCOTICS <= 0.5] -> [PrimaryType_WEAPONS VIOLATION <= 0.5] -> [PrimaryType_MOTOR VEHICLE THEFT > 0.5 or LocationGroup_Street & Outdoor > 0.5]`
-- **Node Evaluation:** For reported property crimes occurring outdoors or in transit without immediate police presence, the tree routes to a leaf node predicting **No Arrest = 0** with **<5% arrest probability**.
-- **Contextual Interpretation:** These offenses are reported retrospectively by victims hours after the perpetrator has fled the scene. Without immediate suspect identification, physical evidence, or active tracking, on-scene arrest clearance is statistically negligible.
-"""
-    with open(os.path.join(tbl_dir, "decision_tree_paths.md"), "w", encoding="utf-8") as f:
-        f.write(paths_md)
-    print("Saved decision tree paths to outputs/tables/decision_tree_paths.md")
+    print("\nMachine Learning Pipeline executed successfully!")
 
 if __name__ == "__main__":
-    run_regression_pipeline()
-    run_association_pipeline()
-    run_decision_tree_pipeline()
-    print("\nAll ML pipelines (Parts E, F, G) executed successfully!")
+    run_ml_pipeline()

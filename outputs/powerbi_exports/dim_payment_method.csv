@@ -1,0 +1,4 @@
+PaymentMethodKey,PaymentMethod,batch_id
+-1,Unknown,SYSTEM_INIT
+1,OMNY,INITIAL_LOAD
+2,MetroCard,INITIAL_LOAD

@@ -1,39 +1,27 @@
 -- ====================================================================
--- Script 01: Staging Layer DDL
--- Landing table for raw extracted Chicago Police Department crime records
+-- Script 01: Staging Schema DDL
+-- Landing table for raw Socrata MTA Subway Hourly Ridership records
 -- ====================================================================
 
-DROP TABLE IF EXISTS staging.stg_crimes CASCADE;
+DROP TABLE IF EXISTS staging.stg_mta_hourly_ridership CASCADE;
 
-CREATE TABLE staging.stg_crimes (
-    id BIGINT,
-    case_number VARCHAR(20),
-    date TIMESTAMP,
-    block VARCHAR(100),
-    iucr VARCHAR(10),
-    primary_type VARCHAR(60),
-    description VARCHAR(100),
-    location_description VARCHAR(100),
-    arrest BOOLEAN,
-    domestic BOOLEAN,
-    beat VARCHAR(10),
-    district VARCHAR(10),
-    ward INTEGER,
-    community_area INTEGER,
-    fbi_code VARCHAR(10),
-    x_coordinate DOUBLE PRECISION,
-    y_coordinate DOUBLE PRECISION,
-    year INTEGER,
-    updated_on TIMESTAMP,
-    latitude DOUBLE PRECISION,
-    longitude DOUBLE PRECISION,
-    -- Audit fields
-    batch_id VARCHAR(50) DEFAULT 'INITIAL_LOAD_2024_2025',
-    load_timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+CREATE TABLE staging.stg_mta_hourly_ridership (
+    staging_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    transit_timestamp VARCHAR(50),
+    transit_mode VARCHAR(30),
+    station_complex_id VARCHAR(30),
+    station_complex VARCHAR(150),
+    borough VARCHAR(50),
+    payment_method VARCHAR(50),
+    fare_class_category VARCHAR(100),
+    ridership NUMERIC(14, 2),
+    transfers NUMERIC(14, 2),
+    latitude NUMERIC(10, 6),
+    longitude NUMERIC(10, 6),
+    georeference TEXT,
+    -- Audit Tracking
+    batch_id VARCHAR(50) DEFAULT 'INITIAL_LOAD',
+    ingestion_timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX idx_stg_id ON staging.stg_crimes(id);
-CREATE INDEX idx_stg_date ON staging.stg_crimes(date);
-CREATE INDEX idx_stg_batch ON staging.stg_crimes(batch_id);
-
-COMMENT ON TABLE staging.stg_crimes IS 'Transient staging table holding raw CPD crime records during ETL phases';
+COMMENT ON TABLE staging.stg_mta_hourly_ridership IS 'Staging landing table for raw uncurated MTA ridership records directly from SODA API or CSV bulk extracts';

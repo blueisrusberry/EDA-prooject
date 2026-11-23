@@ -1,86 +1,119 @@
-# Power BI Public Safety Analytics Dashboard: Build & Implementation Guide
+# NYC Transit Intelligence: Power BI Build & Semantic Model Guide
+**Project:** NYCTransitAnalytics.pbip  
+**Semantic Model:** NYCTransitAnalytics.SemanticModel  
+**Target Domain:** MTA Subway Hourly Ridership & Urban Mobility Analytics (2020–2024)  
 
-## 1. Data Connection Architecture
-Power BI connects directly to the PostgreSQL 16 Data Warehouse or imports pre-exported star schema tables from `outputs/powerbi_exports/`.
+---
 
-### Direct PostgreSQL Connection Settings:
-- **Server:** `localhost:5432`
-- **Database:** `chicago_crime_dw`
-- **Data Connectivity Mode:** `Import` (Recommended for VertiPaq compression) or `DirectQuery`
-- **Authentication:** Database Credentials (`User: postgres`, `Password: root`)
+## 1. Overview and Architecture
 
-### Alternative CSV Import Path:
-Import all CSV files located in `outputs/powerbi_exports/`:
-1. `dim_date.csv` (Conformed Date Dimension)
-2. `dim_time.csv` (Conformed Time Dimension)
-3. `dim_crime_type.csv` (Offense Classification Dimension)
-4. `dim_location.csv` (Administrative Geography Dimension)
-5. `fact_crime_incident_summary.csv` (Aggregated Fact Table, 187k rows)
-6. `fact_area_daily.csv` (Area-Daily Constellation Fact Table, 53k rows)
+The Power BI project utilizes Microsoft Fabric / Power BI Desktop PBIP format (`NYCTransitAnalytics.pbip`), consisting of:
+- `powerbi/NYCTransitAnalytics.pbip`: Top-level project manifest.
+- `powerbi/NYCTransitAnalytics.Report/definition.pbir`: Report definition and semantic model pointer.
+- `powerbi/NYCTransitAnalytics.SemanticModel/definition.pbism`: Semantic model manifest.
+- `powerbi/NYCTransitAnalytics.SemanticModel/model.bim`: Comprehensive Tabular Model Definition (TMDL/BIM) incorporating 7 dimensions, 2 constellation fact tables, relationships, and 10 production DAX measures.
 
-## 2. Power BI Data Model Relationships (Star Schema Topology)
-- `DimDate[DateKey]` 1 --- * `FactCrimeIncident[DateKey]` (Single direction)
-- `DimTime[TimeKey]` 1 --- * `FactCrimeIncident[TimeKey]` (Single direction)
-- `DimCrimeType[CrimeTypeKey]` 1 --- * `FactCrimeIncident[CrimeTypeKey]` (Single direction)
-- `DimLocation[LocationKey]` 1 --- * `FactCrimeIncident[LocationKey]` (Single direction)
-- `DimDate[DateKey]` 1 --- * `FactAreaDailyPublicSafety[DateKey]` (Single direction)
+---
 
-## 3. Mandatory DAX Measures
+## 2. Model Schema & Entity Relationships
 
-```dax
-// Measure 1: Total Incidents
-Total Incidents = SUM(FactCrimeIncident[IncidentCount])
+The semantic model implements a high-performance Star and Fact Constellation architecture:
 
-// Measure 2: Total Recorded Arrests
-Total Arrests = SUM(FactCrimeIncident[ArrestCount])
-
-// Measure 3: Arrest Clearance Rate (%)
-Arrest Rate = DIVIDE([Total Arrests], [Total Incidents], 0) * 100
-
-// Measure 4: Total Domestic Violence Incidents
-Domestic Incidents = SUM(FactCrimeIncident[DomesticCount])
-
-// Measure 5: Domestic Incident Rate (%)
-Domestic Rate = DIVIDE([Domestic Incidents], [Total Incidents], 0) * 100
-
-// Measure 6: Total Night Incidents (21:00 - 04:59)
-Night Incidents = SUM(FactCrimeIncident[NightCount])
-
-// Measure 7: Night Incident Percentage (%)
-Night Incident Pct = DIVIDE([Night Incidents], [Total Incidents], 0) * 100
-
-// Measure 8: Distinct Statutory Crime Types
-Distinct Crime Types = DISTINCTCOUNT(FactCrimeIncident[CrimeTypeKey])
+```
+                      +-------------------+
+                      |     dim_borough   |
+                      +-------------------+
+                                ^
+                                | (1:N)
+                                |
++-------------------+  (1:N)  +-------------------+  (1:N)  +-----------------------------+
+|     dim_date      | <------ |fact_hourly_riders.| ------> |    dim_transit_mode         |
++-------------------+         +-------------------+         +-----------------------------+
+         ^                              |                             ^
+         |                              | (1:N)                       |
+         | (1:N)                        v                             |
++-------------------+         +-------------------+                   |
+|     dim_time      |         |    dim_station    |                   |
++-------------------+         +-------------------+                   |
+                                        ^                             |
+                                        | (1:N)                       |
++-------------------+         +-------------------+                   |
+|dim_payment_method | <------ |fact_hourly_riders.| ------------------+
++-------------------+         +-------------------+
+                                        |
+                                        | (1:N)
+                                        v
+                              +-------------------+
+                              | dim_fare_category |
+                              +-------------------+
 ```
 
-## 4. Dashboard Canvas Layout & Page Specifications
+### Table Mappings:
+1. `fact_hourly_ridership` (Primary Atomic Fact): Grain is one record per timestamp, station complex, payment method, and fare class.
+2. `fact_station_daily_ridership` (Periodic Snapshot Constellation Fact): Aggregated grain per station complex per day.
+3. `dim_date`: Calendar dimension covering 2020 through 2024.
+4. `dim_time`: 24-hour diurnal operational time intervals.
+5. `dim_station`: Station complexes with spatial coordinates (Latitude, Longitude).
+6. `dim_borough`: NYC Boroughs (Manhattan, Brooklyn, Queens, Bronx, Staten Island).
+7. `dim_transit_mode`: Subway transit modes.
+8. `dim_payment_method`: OMNY, MetroCard, Unknown.
+9. `dim_fare_category`: Full Fare, Seniors & Disability, Student, Fair Fares.
 
-### Page 1: Executive Public Safety Overview
-- **Header KPI Cards (Top Row):**
-  - Card 1: `Total Incidents` (497,919)
-  - Card 2: `Total Arrests` (74,379)
-  - Card 3: `Arrest Rate` (14.94%)
-  - Card 4: `Domestic Incidents` (93,093)
-  - Card 5: `Night Incidents` (152,810)
-  - Card 6: `Distinct Crime Types` (353)
-- **Visual 1 (Line & Clustered Column Chart):** Monthly Incident Volume & Arrest Clearance Rate (`YearMonth` on X-axis, `Total Incidents` on Column Y-axis, `Arrest Rate` on Line Y-axis).
-- **Visual 2 (Donut Chart):** Incident Distribution by `CrimeCategoryGroup` (Violent, Property, Substance, Public Order).
-- **Visual 3 (Bar Chart):** Incident Volume by `TimeBand` (Afternoon, Evening, Night, Morning).
-- **Interactive Slicers:** `Year` (2024, 2025), `Quarter` (Q1–Q4), `IsWeekend` (Weekday vs Weekend).
+---
 
-### Page 2: Crime Type & Offense Analytics
-- **Visual 1 (Clustered Bar Chart):** Top 15 `PrimaryType` categories ranked by incident volume.
-- **Visual 2 (Scatter Chart):** Offense Clearance Matrix (`Total Incidents` on X-axis, `Arrest Rate` on Y-axis, Bubble Size = `Domestic Incidents`, Category = `PrimaryType`).
-- **Visual 3 (Tree Map):** Hierarchical Crime Classification (`CrimeCategoryGroup` -> `PrimaryType` -> `Description`).
-- **Visual 4 (Table Matrix):** Primary Offense vs. Arrest Status and Domestic Violence flag.
+## 3. Production DAX Measures Specification
 
-### Page 3: Geographic & Spatial Hotspot Analytics
-- **Visual 1 (Filled Map / Shape Map):** Chicago Community Areas colored by `Total Incidents`.
-- **Visual 2 (Horizontal Bar Chart):** Top 10 Police Districts by Crime Volume with colored data bars for `Arrest Rate`.
-- **Visual 3 (Matrix Grid):** Police District vs. `LocationGroup` (Street, Residential, Commercial, Transit).
-- **Visual 4 (Card):** Top Risk Area KPI (Community Area 25 - Austin: 30,123 incidents).
+All required business metrics are declared in the semantic model:
 
-### Page 4: Temporal & Diurnal Heatmap Analytics
-- **Visual 1 (Matrix Visual Heatmap):** Day of Week (`Monday` to `Sunday`) on Rows, Hour of Day (`0` to `23`) on Columns, Values = `Total Incidents`, Conditional Formatting = 3-color gradient (Green-Yellow-Red).
-- **Visual 2 (Area Chart):** Hourly Trend comparing Weekday vs. Weekend incident volume.
-- **Visual 3 (Column Chart):** Day of Week Volume with Arrest Rate overlay.
+1. **Total Ridership:**
+   ```dax
+   Total Ridership = SUM(fact_hourly_ridership[Ridership])
+   ```
+2. **Average Daily Ridership:**
+   ```dax
+   Average Daily Ridership = AVERAGEX(VALUES(dim_date[FullDate]), [Total Ridership])
+   ```
+3. **Total Transfers:**
+   ```dax
+   Total Transfers = SUM(fact_hourly_ridership[Transfers])
+   ```
+4. **Transfer Percentage:**
+   ```dax
+   Transfer Percentage = DIVIDE([Total Transfers], [Total Ridership], 0) * 100
+   ```
+5. **Average Hourly Ridership:**
+   ```dax
+   Average Hourly Ridership = AVERAGEX(VALUES(dim_time[Hour]), [Total Ridership])
+   ```
+6. **Peak Hour Ridership:**
+   ```dax
+   Peak Hour Ridership = CALCULATE([Total Ridership], dim_time[IsPeakHour] = 1)
+   ```
+7. **Year-over-Year Ridership Growth:**
+   ```dax
+   Year-over-Year Ridership Growth = 
+   VAR CurrentRidership = [Total Ridership]
+   VAR PriorRidership = CALCULATE([Total Ridership], SAMEPERIODLASTYEAR(dim_date[FullDate]))
+   RETURN DIVIDE(CurrentRidership - PriorRidership, PriorRidership, 0) * 100
+   ```
+8. **OMNY Share:**
+   ```dax
+   OMNY Share = DIVIDE(CALCULATE([Total Ridership], dim_payment_method[PaymentMethod] = "OMNY"), [Total Ridership], 0) * 100
+   ```
+9. **MetroCard Share:**
+   ```dax
+   MetroCard Share = DIVIDE(CALCULATE([Total Ridership], dim_payment_method[PaymentMethod] = "MetroCard"), [Total Ridership], 0) * 100
+   ```
+10. **Borough Ridership Share:**
+    ```dax
+    Borough Ridership Share = DIVIDE([Total Ridership], CALCULATE([Total Ridership], ALLSELECTED(dim_borough)), 0) * 100
+    ```
+
+---
+
+## 4. Opening and Deploying the Project
+
+1. Open Power BI Desktop (December 2023 or newer recommended for PBIP support).
+2. Go to **File > Open Report** and select `powerbi/NYCTransitAnalytics.pbip`.
+3. The dataset will load via the relative CSV connector pointing to `outputs/powerbi_exports/` or connect directly to the PostgreSQL warehouse (`localhost:5432/nyc_transit_dw`).
+4. Click **Apply Changes** to refresh VertiPaq compression.

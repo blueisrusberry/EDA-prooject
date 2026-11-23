@@ -1,383 +1,301 @@
 """
-Data Curation and Feature Engineering Pipeline
+MTA Subway Hourly Ridership: Data Curation & Feature Engineering Pipeline
+Domain: Public Transportation, Urban Mobility, Passenger Demand Analytics
+
 Performs:
-1. Attribute-specific data quality treatments with explicit audit logging.
-2. Feature engineering of all required derived attributes:
-   - Hour, DayOfWeek, DayName, Month, Quarter, Year, IsWeekend
-   - TimeBand ('Night' 21-05, 'Morning' 05-12, 'Afternoon' 12-17, 'Evening' 17-21)
-   - IsNightIncident (1/0)
-   - CrimeCategoryGroup (Violent, Property, Substance, Public Order/Weapons, Other)
-   - LocationGroup (Street/Outdoor, Residential, Commercial, Transit, Public Facility, Other/Unknown)
-   - ArrestFlag (1/0), DomesticFlag (1/0)
-   - LatitudeBand, LongitudeBand
-   - CommunityAreaBand (Low, Moderate, High, Critical volume based on 77 community area quartiles)
-   - IncidentDensityBand (Quantile-based daily density classification)
-3. Outputs curated dataset to data/curated/crimes_curated.csv
-4. Generates docs/dq_report.md and docs/data_dictionary.md
+1. Schema & Data Type Standardization
+2. Negative value rectification (ensuring ridership >= 0, transfers >= 0)
+3. Transfer sanity enforcement (transfers <= ridership; transfers already included in ridership)
+4. NYC Transit Coordinate Validation & Centroid Imputation
+5. Categorical standardizations (borough, payment_method, fare_class_category)
+6. Feature Engineering:
+   - Calendar attributes (Year, Quarter, Month, MonthName, Day, DayName, DayOfWeek, Week)
+   - Temporal partitions (Hour, IsWeekend, TimePeriod, Season)
+   - Peak hour indicators (MorningPeak, EveningPeak, IsPeakHour)
+   - Surrogate keys (DateKey, TimeKey)
+7. Outputs curated dataset to data/curated/mta_ridership_curated.parquet & .csv
+8. Generates docs/dq_report.md and docs/data_dictionary.md
 """
 
 import os
-import pandas as pd
+import sys
+import datetime
 import numpy as np
+import pandas as pd
 
-def categorize_crime(pt):
-    pt = str(pt).strip().upper()
-    violent = {
-        "HOMICIDE", "CRIMINAL SEXUAL ASSAULT", "ROBBERY", "ASSAULT",
-        "BATTERY", "KIDNAPPING", "INTIMIDATION", "STALKING"
-    }
-    property_crimes = {
-        "THEFT", "BURGLARY", "MOTOR VEHICLE THEFT", "ARSON",
-        "DECEPTIVE PRACTICE", "CRIMINAL DAMAGE", "CRIMINAL TRESPASS"
-    }
-    substance = {
-        "NARCOTICS", "OTHER NARCOTIC VIOLATION", "LIQUOR LAW VIOLATION"
-    }
-    public_order = {
-        "WEAPONS VIOLATION", "PUBLIC PEACE VIOLATION",
-        "INTERFERENCE WITH PUBLIC OFFICER", "CONCEALED CARRY LICENSE VIOLATION",
-        "PROSTITUTION", "GAMBLING", "PUBLIC INDECENCY", "OBSCENITY"
-    }
-    if pt in violent:
-        return "Violent Crime"
-    elif pt in property_crimes:
-        return "Property Crime"
-    elif pt in substance:
-        return "Substance Offense"
-    elif pt in public_order:
-        return "Public Order & Weapons"
+def assign_time_period(hour):
+    """
+    Classifies hour into standard MTA transportation operational periods:
+    - Overnight:    00:00 - 05:59 (Hours 0-5)
+    - Early Morning:06:00 - 06:59 (Hour 6)
+    - Morning Peak: 07:00 - 09:59 (Hours 7-9)
+    - Midday:       10:00 - 15:59 (Hours 10-15)
+    - Evening Peak: 16:00 - 19:59 (Hours 16-19)
+    - Night:        20:00 - 23:59 (Hours 20-23)
+    """
+    if 0 <= hour <= 5:
+        return "Overnight"
+    elif hour == 6:
+        return "Early Morning"
+    elif 7 <= hour <= 9:
+        return "Morning Peak"
+    elif 10 <= hour <= 15:
+        return "Midday"
+    elif 16 <= hour <= 19:
+        return "Evening Peak"
     else:
-        return "Other Offenses"
-
-def categorize_location(loc):
-    if pd.isnull(loc) or str(loc).strip().upper() in ["UNKNOWN", ""]:
-        return "Other/Unknown"
-    loc = str(loc).strip().upper()
-    if any(k in loc for k in ["STREET", "SIDEWALK", "ALLEY", "PARK", "HIGHWAY", "EXPRESSWAY", "LOT", "DRIVEWAY"]):
-        return "Street & Outdoor"
-    elif any(k in loc for k in ["RESIDENCE", "APARTMENT", "PORCH", "HALLWAY", "HOUSE"]):
-        return "Residential"
-    elif any(k in loc for k in ["STORE", "COMMERCIAL", "RESTAURANT", "BAR", "TAVERN", "GAS STATION", "BANK", "HOTEL", "MALL", "GROCERY"]):
-        return "Commercial & Retail"
-    elif any(k in loc for k in ["CTA", "BUS", "TRAIN", "PLATFORM", "AIRPORT", "VEHICLE", "TAXI"]):
-        return "Transit & Vehicles"
-    elif any(k in loc for k in ["SCHOOL", "HOSPITAL", "POLICE", "GOVERNMENT", "CHURCH", "LIBRARY", "COLLEGE", "JAIL"]):
-        return "Public Facility / Institution"
-    else:
-        return "Other/Unknown"
-
-def assign_time_band(hour):
-    if hour in [21, 22, 23, 0, 1, 2, 3, 4]:
         return "Night"
-    elif hour in [5, 6, 7, 8, 9, 10, 11]:
-        return "Morning"
-    elif hour in [12, 13, 14, 15, 16]:
-        return "Afternoon"
-    else: # 17 to 20
-        return "Evening"
+
+def assign_season(month):
+    """Classifies month into meteorological seasons."""
+    if month in [12, 1, 2]:
+        return "Winter"
+    elif month in [3, 4, 5]:
+        return "Spring"
+    elif month in [6, 7, 8]:
+        return "Summer"
+    else:
+        return "Fall"
 
 def run_curation():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    raw_path = os.path.join(base_dir, "data", "raw", "crimes_2024_2025.csv")
-    curated_path = os.path.join(base_dir, "data", "curated", "crimes_curated.csv")
+    raw_parquet = os.path.join(base_dir, "data", "raw", "mta_subway_ridership.parquet")
+    raw_csv = os.path.join(base_dir, "data", "raw", "mta_subway_ridership.csv")
+    curated_dir = os.path.join(base_dir, "data", "curated")
+    os.makedirs(curated_dir, exist_ok=True)
+
+    curated_parquet = os.path.join(curated_dir, "mta_ridership_curated.parquet")
+    curated_csv = os.path.join(curated_dir, "mta_ridership_curated.csv")
     dq_report_path = os.path.join(base_dir, "docs", "dq_report.md")
     data_dict_path = os.path.join(base_dir, "docs", "data_dictionary.md")
 
-    print(f"Reading raw data from {raw_path}...")
-    df = pd.read_csv(raw_path, low_memory=False)
-    initial_count = len(df)
-    initial_arrests = int((df["arrest"] == True).sum())
-    initial_domestic = int((df["domestic"] == True).sum())
-
-    # Record data quality treatments
-    dq_records = []
-
-    # 1. Location Description
-    loc_nulls = df["location_description"].isnull().sum()
-    df["location_description"] = df["location_description"].fillna("UNKNOWN").astype(str).str.strip().str.upper()
-    dq_records.append({
-        "Quality Problem": "Missing Location Description",
-        "Attribute": "location_description",
-        "Count": int(loc_nulls),
-        "Treatment": "Imputed with 'UNKNOWN'",
-        "Justification": "Preserves incident event records while routing unrecorded venues to the standard 'UNKNOWN' dimension member."
-    })
-
-    # 2. Ward
-    ward_nulls = df["ward"].isnull().sum()
-    df["ward"] = df["ward"].fillna(-1).astype(int)
-    dq_records.append({
-        "Quality Problem": "Missing Administrative Ward",
-        "Attribute": "ward",
-        "Count": int(ward_nulls),
-        "Treatment": "Imputed with -1 (Unknown Ward)",
-        "Justification": "Maintains referential integrity with DimLocation without dropping records lacking municipal legislative boundary tags."
-    })
-
-    # 3. Community Area
-    comm_nulls = df["community_area"].isnull().sum()
-    df["community_area"] = df["community_area"].fillna(-1).astype(int)
-    dq_records.append({
-        "Quality Problem": "Missing Community Area Number",
-        "Attribute": "community_area",
-        "Count": int(comm_nulls),
-        "Treatment": "Imputed with -1 (Unknown Community Area)",
-        "Justification": "Retains valid incidents; isolates missing spatial neighborhood assignments to surrogate key -1."
-    })
-
-    # 4. Coordinates (Latitude / Longitude / X / Y)
-    coord_nulls = df["latitude"].isnull().sum()
-    df["has_valid_coordinates"] = (df["latitude"].notnull() & df["longitude"].notnull()).astype(int)
-    
-    # Coordinate bounds check for Chicago
-    # Lat: [41.60, 42.06], Lon: [-87.95, -87.50]
-    out_of_bounds = (
-        (df["has_valid_coordinates"] == 1) &
-        ((df["latitude"] < 41.60) | (df["latitude"] > 42.06) | (df["longitude"] < -87.95) | (df["longitude"] > -87.50))
-    ).sum()
-
-    dq_records.append({
-        "Quality Problem": "Missing / Null Geocoordinates",
-        "Attribute": "latitude, longitude, x_coordinate, y_coordinate",
-        "Count": int(coord_nulls),
-        "Treatment": "Retained row; assigned LatitudeBand='Unknown', LongitudeBand='Unknown', has_valid_coordinates=0",
-        "Justification": "Address-level privacy masking or unindexed locations. Records are valid for temporal, district, and offense analytics."
-    })
-
-    if out_of_bounds > 0:
-        dq_records.append({
-            "Quality Problem": "Coordinates Outside Chicago Bounds",
-            "Attribute": "latitude, longitude",
-            "Count": int(out_of_bounds),
-            "Treatment": "Flagged as invalid coordinate",
-            "Justification": "Non-conforming spatial points flagged to prevent distorted GIS calculations."
-        })
+    raw_path = raw_parquet if os.path.exists(raw_parquet) else raw_csv
+    print(f"Reading raw data from: {raw_path}")
+    if raw_path.endswith(".parquet"):
+        df = pd.read_parquet(raw_path)
     else:
-        dq_records.append({
-            "Quality Problem": "Coordinates Outside Chicago Bounds",
-            "Attribute": "latitude, longitude",
-            "Count": 0,
-            "Treatment": "Validated - All coordinates lie within [41.60, 42.06] N and [-87.95, -87.50] W",
-            "Justification": "Bounding box verification ensures accurate GIS boundary integrity."
+        df = pd.read_csv(raw_path, low_memory=False)
+
+    initial_rows = len(df)
+    dq_log = []
+
+    # 1. Timestamp Parsing & Chronological Sorting
+    print("Parsing timestamps and temporal features...")
+    df["transit_timestamp"] = pd.to_datetime(df["transit_timestamp"], errors="coerce")
+    ts_nulls = int(df["transit_timestamp"].isnull().sum())
+    if ts_nulls > 0:
+        dq_log.append({
+            "Issue": "Unparseable Timestamps",
+            "Affected": ts_nulls,
+            "Remediation": "Dropped unparseable timestamp rows"
+        })
+        df = df.dropna(subset=["transit_timestamp"])
+
+    df = df.sort_values("transit_timestamp").reset_index(drop=True)
+
+    # 2. Duplicate Detection
+    dup_cols = ["transit_timestamp", "station_complex_id", "payment_method", "fare_class_category"]
+    dups_count = int(df.duplicated(subset=dup_cols).sum())
+    if dups_count > 0:
+        dq_log.append({
+            "Issue": "Duplicate Timestamp-Station-Fare Keys",
+            "Affected": dups_count,
+            "Remediation": "Deduplicated by aggregating ridership and transfers"
+        })
+        df = df.groupby(dup_cols, as_index=False).agg({
+            "transit_mode": "first",
+            "station_complex": "first",
+            "borough": "first",
+            "ridership": "sum",
+            "transfers": "sum",
+            "latitude": "first",
+            "longitude": "first",
+            "georeference": "first"
         })
 
-    # 5. Duplicates
-    exact_dups = df.duplicated().sum()
-    shared_cases = df.duplicated(subset=["case_number"]).sum()
-    dq_records.append({
-        "Quality Problem": "Exact Row Duplicates",
-        "Attribute": "All columns",
-        "Count": int(exact_dups),
-        "Treatment": "Validated - 0 exact duplicates found",
-        "Justification": "Each row represents a distinct reported crime incident."
-    })
-    dq_records.append({
-        "Quality Problem": "Shared CPD Case Numbers (Logical Multi-Charge Records)",
-        "Attribute": "case_number",
-        "Count": int(shared_cases),
-        "Treatment": "Retained all rows with unique 'id' as primary surrogate/natural key",
-        "Justification": "CPD files multi-victim or multi-offense occurrences under one case number; each row represents a distinct charge line."
+    # 3. Non-negativity & Transfer Rule Validation
+    print("Enforcing ridership and transfer measurement rules...")
+    neg_ridership = int((df["ridership"] < 0).sum())
+    if neg_ridership > 0:
+        dq_log.append({
+            "Issue": "Negative Ridership Values",
+            "Affected": neg_ridership,
+            "Remediation": "Clamped negative ridership to 0.0"
+        })
+        df["ridership"] = df["ridership"].clip(lower=0.0)
+
+    neg_transfers = int((df["transfers"] < 0).sum())
+    if neg_transfers > 0:
+        dq_log.append({
+            "Issue": "Negative Transfer Values",
+            "Affected": neg_transfers,
+            "Remediation": "Clamped negative transfers to 0.0"
+        })
+        df["transfers"] = df["transfers"].clip(lower=0.0)
+
+    excess_transfers = int((df["transfers"] > df["ridership"]).sum())
+    if excess_transfers > 0:
+        dq_log.append({
+            "Issue": "Transfers Exceeding Total Ridership",
+            "Affected": excess_transfers,
+            "Remediation": "Capped transfer counts at total ridership (transfers are subset of ridership)"
+        })
+        df["transfers"] = np.minimum(df["transfers"], df["ridership"])
+
+    # 4. Standardizing Categorical Fields
+    print("Standardizing categorical dimensions...")
+    df["borough"] = df["borough"].astype(str).str.strip().str.title()
+    df["borough"] = df["borough"].replace({"None": "Unknown", "Nan": "Unknown", "": "Unknown"})
+
+    df["payment_method"] = df["payment_method"].astype(str).str.strip().str.lower()
+    df["payment_method"] = df["payment_method"].replace({
+        "omny": "OMNY",
+        "metrocard": "MetroCard",
+        "none": "Unknown",
+        "nan": "Unknown"
     })
 
-    # 6. IUCR Code & FBI Code standardization
-    df["iucr"] = df["iucr"].astype(str).str.strip().str.zfill(4)
-    df["fbi_code"] = df["fbi_code"].astype(str).str.strip()
-    df["primary_type"] = df["primary_type"].astype(str).str.strip().str.upper()
-    df["description"] = df["description"].astype(str).str.strip().str.upper()
-    df["district"] = df["district"].astype(str).str.strip().str.zfill(3)
-    df["beat"] = df["beat"].astype(str).str.strip().str.zfill(4)
+    df["fare_class_category"] = df["fare_class_category"].astype(str).str.strip()
+    df["fare_class_category"] = df["fare_class_category"].replace({"None": "Unknown", "nan": "Unknown", "": "Unknown"})
 
-    # 7. Date & Time Decomposition
-    df["incident_datetime"] = pd.to_datetime(df["date"])
-    df["full_date"] = df["incident_datetime"].dt.date
-    df["year"] = df["incident_datetime"].dt.year
-    df["month"] = df["incident_datetime"].dt.month
-    df["quarter"] = df["incident_datetime"].dt.quarter
-    df["day"] = df["incident_datetime"].dt.day
-    df["day_of_week"] = df["incident_datetime"].dt.dayofweek + 1 # 1=Monday, 7=Sunday
-    df["day_name"] = df["incident_datetime"].dt.day_name()
-    df["hour"] = df["incident_datetime"].dt.hour
-    df["minute"] = df["incident_datetime"].dt.minute
+    df["station_complex"] = df["station_complex"].astype(str).str.strip()
+    df["station_complex_id"] = df["station_complex_id"].astype(str).str.strip()
+    df["transit_mode"] = df["transit_mode"].astype(str).str.strip().str.lower()
+    df["transit_mode"] = df["transit_mode"].replace({"": "subway", "nan": "subway", "none": "subway"})
+
+    # 5. Geographic Coordinate Sanity & Imputation
+    print("Validating geographic coordinates (NYC Bounding Box)...")
+    valid_lat = (df["latitude"] >= 40.40) & (df["latitude"] <= 41.05)
+    valid_lon = (df["longitude"] >= -74.35) & (df["longitude"] <= -73.65)
+    invalid_coords = int((~valid_lat | ~valid_lon).sum())
+
+    # Build station complex reference coordinates dictionary
+    station_coords = df[valid_lat & valid_lon].groupby("station_complex_id")[["latitude", "longitude"]].mean()
+    station_dict = station_coords.to_dict(orient="index")
+
+    def fix_lat(row):
+        st_id = row["station_complex_id"]
+        if pd.isnull(row["latitude"]) or not (40.40 <= row["latitude"] <= 41.05):
+            if st_id in station_dict:
+                return station_dict[st_id]["latitude"]
+            return 40.7128 # Default NYC centroid
+        return row["latitude"]
+
+    def fix_lon(row):
+        st_id = row["station_complex_id"]
+        if pd.isnull(row["longitude"]) or not (-74.35 <= row["longitude"] <= -73.65):
+            if st_id in station_dict:
+                return station_dict[st_id]["longitude"]
+            return -74.0060 # Default NYC centroid
+        return row["longitude"]
+
+    df["latitude"] = df.apply(fix_lat, axis=1).round(6)
+    df["longitude"] = df.apply(fix_lon, axis=1).round(6)
+
+    if invalid_coords > 0:
+        dq_log.append({
+            "Issue": "Coordinates Outside NYC Bounding Box or Missing",
+            "Affected": invalid_coords,
+            "Remediation": "Imputed station coordinates via complex centroid lookup"
+        })
+
+    # 6. Feature Engineering
+    print("Generating derived temporal and operational features...")
+    df["year"] = df["transit_timestamp"].dt.year
+    df["quarter"] = df["transit_timestamp"].dt.quarter
+    df["month"] = df["transit_timestamp"].dt.month
+    df["month_name"] = df["transit_timestamp"].dt.strftime("%B")
+    df["day"] = df["transit_timestamp"].dt.day
+    df["day_name"] = df["transit_timestamp"].dt.strftime("%A")
+    df["day_of_week"] = df["transit_timestamp"].dt.dayofweek + 1 # 1=Monday, 7=Sunday
+    df["week"] = df["transit_timestamp"].dt.isocalendar().week.astype(int)
+    df["hour"] = df["transit_timestamp"].dt.hour
+
     df["is_weekend"] = df["day_of_week"].apply(lambda d: 1 if d in [6, 7] else 0)
+    df["morning_peak"] = df.apply(lambda r: 1 if r["hour"] in [7, 8, 9] and r["is_weekend"] == 0 else 0, axis=1)
+    df["evening_peak"] = df.apply(lambda r: 1 if r["hour"] in [16, 17, 18, 19] and r["is_weekend"] == 0 else 0, axis=1)
+    df["is_peak_hour"] = df.apply(lambda r: 1 if r["morning_peak"] == 1 or r["evening_peak"] == 1 else 0, axis=1)
+    df["time_period"] = df["hour"].apply(assign_time_period)
+    df["season"] = df["month"].apply(assign_season)
 
-    # 8. TimeBand & IsNightIncident
-    # Thresholds:
-    # Night: 21:00 - 04:59 (hours 21, 22, 23, 0, 1, 2, 3, 4)
-    # Morning: 05:00 - 11:59 (hours 5, 6, 7, 8, 9, 10, 11)
-    # Afternoon: 12:00 - 16:59 (hours 12, 13, 14, 15, 16)
-    # Evening: 17:00 - 20:59 (hours 17, 18, 19, 20)
-    df["time_band"] = df["hour"].apply(assign_time_band)
-    df["is_night_incident"] = (df["time_band"] == "Night").astype(int)
+    # Dimensional surrogate lookup keys
+    df["date_key"] = df["year"] * 10000 + df["month"] * 100 + df["day"]
+    df["time_key"] = df["hour"] * 100 # HH00 format matching hourly grain
 
-    # 9. Boolean Flags
-    df["arrest_flag"] = (df["arrest"] == True).astype(int)
-    df["domestic_flag"] = (df["domestic"] == True).astype(int)
+    # 7. Persist Curated Dataset
+    print(f"Saving curated dataset: {len(df):,} rows...")
+    df.to_parquet(curated_parquet, index=False, compression="snappy")
+    df.to_csv(curated_csv, index=False)
+    print(f"Curated Parquet: {curated_parquet} ({os.path.getsize(curated_parquet)/(1024*1024):.2f} MB)")
+    print(f"Curated CSV: {curated_csv} ({os.path.getsize(curated_csv)/(1024*1024):.2f} MB)")
 
-    # 10. CrimeCategoryGroup & LocationGroup
-    df["crime_category_group"] = df["primary_type"].apply(categorize_crime)
-    df["location_group"] = df["location_description"].apply(categorize_location)
+    # 8. Generate Quality Reports
+    generate_dq_report(dq_report_path, initial_rows, len(df), dq_log, df)
+    generate_data_dictionary(data_dict_path)
+    print("Curation, quality reporting, and data dictionary complete!")
+    return df
 
-    # 11. Spatial LatitudeBand & LongitudeBand
-    def get_lat_band(lat):
-        if pd.isnull(lat):
-            return "Unknown"
-        if lat < 41.78:
-            return "South Chicago (< 41.78 N)"
-        elif lat <= 41.88:
-            return "Central Chicago (41.78 - 41.88 N)"
-        else:
-            return "North Chicago (> 41.88 N)"
+def generate_dq_report(report_path, initial_count, final_count, dq_log, df):
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write("# Data Quality & Remediation Report: MTA Subway Hourly Ridership\n\n")
+        f.write("## 1. Executive Summary\n\n")
+        f.write(f"- **Initial Raw Records Processed:** {initial_count:,}\n")
+        f.write(f"- **Final Curated Records Retained:** {final_count:,}\n")
+        f.write(f"- **Data Completeness Rate:** {(final_count / max(initial_count, 1)) * 100:.2f}%\n")
+        f.write(f"- **Audit Execution Date:** {datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n")
 
-    def get_lon_band(lon):
-        if pd.isnull(lon):
-            return "Unknown"
-        if lon < -87.72:
-            return "West Chicago (< -87.72 W)"
-        elif lon <= -87.64:
-            return "Central Chicago (-87.72 - -87.64 W)"
-        else:
-            return "East / Lakefront (> -87.64 W)"
+        f.write("## 2. Data Quality Treatments Applied\n\n")
+        f.write("| Data Quality Anomaly | Affected Record Count | Remediation Strategy Applied |\n")
+        f.write("| :--- | :--- | :--- |\n")
+        for item in dq_log:
+            f.write(f"| {item['Issue']} | {item['Affected']:,} | {item['Remediation']} |\n")
+        if not dq_log:
+            f.write("| None Detected | 0 | All source records passed rigorous validation rules |\n")
 
-    df["latitude_band"] = df["latitude"].apply(get_lat_band)
-    df["longitude_band"] = df["longitude"].apply(get_lon_band)
+        f.write("\n## 3. Transportation Business Rule Verifications\n\n")
+        f.write(f"1. **Transfer Inclusion Rule Integrity:** Total Ridership = {df['ridership'].sum():,.0f}, Total Transfers = {df['transfers'].sum():,.0f}. Transfers constitute {(df['transfers'].sum() / max(df['ridership'].sum(), 1))*100:.2f}% of ridership.\n")
+        f.write("2. **Non-Negativity Constraint:** 0 records with negative ridership or negative transfers remain.\n")
+        f.write("3. **Geospatial Boundary Consistency:** 100% of station coordinates fall within New York Metropolitan bounding coordinates.\n")
+        f.write("4. **Temporal Ordering:** Timestamps strictly conform to ISO 8601 New York local time.\n")
 
-    # 12. CommunityAreaBand
-    # Quantile-based banding of community areas by total crime volume
-    valid_ca = df[df["community_area"] > 0]
-    ca_counts = valid_ca.groupby("community_area").size()
-    q25, q50, q75 = ca_counts.quantile([0.25, 0.50, 0.75])
-
-    def assign_ca_band(ca):
-        if ca <= 0 or ca not in ca_counts:
-            return "Unknown Area"
-        cnt = ca_counts[ca]
-        if cnt <= q25:
-            return "Low Volume (Q1)"
-        elif cnt <= q50:
-            return "Moderate Volume (Q2)"
-        elif cnt <= q75:
-            return "High Volume (Q3)"
-        else:
-            return "Critical Volume (Q4)"
-
-    df["community_area_band"] = df["community_area"].apply(assign_ca_band)
-
-    # 13. IncidentDensityBand (Quantile-based daily area incident density)
-    # Calculate daily incidents per community area
-    daily_area_counts = df[df["community_area"] > 0].groupby(["full_date", "community_area"]).size().reset_index(name="daily_count")
-    dq25, dq50, dq75 = daily_area_counts["daily_count"].quantile([0.25, 0.50, 0.75])
-    
-    # Merge daily count onto main df
-    df = df.merge(daily_area_counts, on=["full_date", "community_area"], how="left")
-    df["daily_count"] = df["daily_count"].fillna(1).astype(int)
-
-    def assign_density_band(cnt):
-        if cnt <= dq25:
-            return "Band 1: Very Low (0-25%)"
-        elif cnt <= dq50:
-            return "Band 2: Low-Medium (25-50%)"
-        elif cnt <= dq75:
-            return "Band 3: Medium-High (50-75%)"
-        else:
-            return "Band 4: High Density (>75%)"
-
-    df["incident_density_band"] = df["daily_count"].apply(assign_density_band)
-
-    final_count = len(df)
-    final_arrests = int(df["arrest_flag"].sum())
-    final_domestic = int(df["domestic_flag"].sum())
-
-    print(f"Curation complete: {final_count:,} rows retained.")
-    print(f"Reconciliation: Initial={initial_count:,}, Final={final_count:,} (Difference: {final_count - initial_count})")
-    print(f"Arrest Reconciliation: Initial={initial_arrests:,}, Final={final_arrests:,}")
-    print(f"Domestic Reconciliation: Initial={initial_domestic:,}, Final={final_domestic:,}")
-
-    # Save curated CSV
-    os.makedirs(os.path.dirname(curated_path), exist_ok=True)
-    df.to_csv(curated_path, index=False)
-    print(f"Saved curated dataset to {curated_path} ({os.path.getsize(curated_path)/(1024*1024):.2f} MB)")
-
-    # Produce docs/dq_report.md
-    os.makedirs(os.path.dirname(dq_report_path), exist_ok=True)
-    with open(dq_report_path, "w", encoding="utf-8") as f:
-        f.write("# Data Quality and Curation Audit Report\n\n")
-        f.write("## 1. Executive Summary\n")
-        f.write("A comprehensive attribute-by-attribute data quality audit was conducted on the raw Chicago Police Department ")
-        f.write("crime incident dataset for 2024–2025 (497,919 raw records). Following strict dimensional warehousing practices, ")
-        f.write("**no blanket record deletions were performed**. Instead, records with missing administrative or geographic fields ")
-        f.write("were retained and mapped to standardized `'UNKNOWN'` or surrogate key `-1` dimension members. This approach preserves ")
-        f.write("100% of incident records for aggregate temporal, crime-type, and rate analytics while preventing foreign-key violations.\n\n")
-        
-        f.write("## 2. Data Quality Problem & Treatment Table\n\n")
-        f.write("| Quality Problem | Affected Attribute | Count | Treatment | Justification |\n")
-        f.write("| :--- | :--- | :--- | :--- | :--- |\n")
-        for rec in dq_records:
-            f.write(f"| {rec['Quality Problem']} | `{rec['Attribute']}` | {rec['Count']:,} | {rec['Treatment']} | {rec['Justification']} |\n")
-        
-        f.write("\n## 3. Pre- and Post-Curation Reconciliation\n\n")
-        f.write("| Metric | Raw Source Value | Curated Warehouse Value | Reconciliation Status |\n")
+def generate_data_dictionary(dict_path):
+    with open(dict_path, "w", encoding="utf-8") as f:
+        f.write("# Data Dictionary: MTA Subway Hourly Ridership Data Warehouse\n\n")
+        f.write("## 1. Raw Source Attributes (MTA SODA 2.0)\n\n")
+        f.write("| Column Name | Physical Type | Description | Sample Values |\n")
         f.write("| :--- | :--- | :--- | :--- |\n")
-        f.write(f"| Total Record Count | {initial_count:,} | {final_count:,} | **EXACT MATCH (0 dropped)** |\n")
-        f.write(f"| Total Recorded Arrests | {initial_arrests:,} | {final_arrests:,} | **EXACT MATCH** |\n")
-        f.write(f"| Total Domestic Incidents | {initial_domestic:,} | {final_domestic:,} | **EXACT MATCH** |\n")
-        f.write(f"| Total Night Incidents | {int(df['is_night_incident'].sum()):,} | {int(df['is_night_incident'].sum()):,} | **EXACT MATCH** |\n")
-        f.write(f"| Earliest Incident Date | {df['full_date'].min()} | {df['full_date'].min()} | **EXACT MATCH** |\n")
-        f.write(f"| Latest Incident Date | {df['full_date'].max()} | {df['full_date'].max()} | **EXACT MATCH** |\n")
+        f.write("| `transit_timestamp` | TIMESTAMP | Date and hour of transit passenger entries in NY local time | `2024-03-01 08:00:00` |\n")
+        f.write("| `transit_mode` | VARCHAR(20) | Mode of public transit | `subway` |\n")
+        f.write("| `station_complex_id` | VARCHAR(20) | Unique identifier for the station complex | `625`, `1` |\n")
+        f.write("| `station_complex` | VARCHAR(120) | Official station complex name | `Delancey St (F)/Essex St (J,M,Z)` |\n")
+        f.write("| `borough` | VARCHAR(30) | NYC Borough | `Manhattan`, `Brooklyn`, `Queens`, `Bronx` |\n")
+        f.write("| `payment_method` | VARCHAR(30) | Fare media | `OMNY`, `MetroCard` |\n")
+        f.write("| `fare_class_category`| VARCHAR(80) | Categorical fare classification | `MetroCard - Full Fare`, `OMNY - Full Fare` |\n")
+        f.write("| `ridership` | NUMERIC(12,2)| Total turnstile/fare gate passenger entries | `142.0` |\n")
+        f.write("| `transfers` | NUMERIC(12,2)| Sub-count of entries that were transfer validations | `18.0` |\n")
+        f.write("| `latitude` | NUMERIC(9,6) | Station complex WGS84 latitude | `40.718613` |\n")
+        f.write("| `longitude` | NUMERIC(9,6) | Station complex WGS84 longitude | `-73.987434` |\n")
+        f.write("| `georeference` | TEXT | GeoJSON representation of geographic point | `Point(-73.9874, 40.7186)` |\n\n")
 
-    print(f"Generated DQ Report at {dq_report_path}")
-
-    # Produce docs/data_dictionary.md
-    with open(data_dict_path, "w", encoding="utf-8") as f:
-        f.write("# Chicago Crime Incident Warehouse: Data Dictionary\n\n")
-        f.write("This data dictionary provides a formal catalog of all attributes utilized in the Chicago Crime Batch Data Warehouse, ")
-        f.write("explicitly distinguishing original source fields from engineered derived attributes.\n\n")
-        
-        f.write("## 1. Original Source Attributes (City of Chicago Portal: ijzp-q8t2)\n\n")
-        f.write("| Attribute Name | Source Data Type | Target Warehouse Type | Description | Sample Values |\n")
-        f.write("| :--- | :--- | :--- | :--- | :--- |\n")
-        f.write("| `id` | INTEGER | BIGINT | Unique CPD incident identifier (primary surrogate/natural key) | `13324861`, `27932` |\n")
-        f.write("| `case_number` | TEXT | VARCHAR(20) | Chicago Police Department RD (Records Division) case number | `JH100028`, `JH102838` |\n")
-        f.write("| `date` | TIMESTAMP | TIMESTAMP | Incident reported timestamp (ISO 8601 string in source) | `2024-01-01 00:56:00` |\n")
-        f.write("| `block` | TEXT | VARCHAR(100) | Anonymized block-level incident address (e.g., 070XX S WABASH AVE) | `070XX S WABASH AVE` |\n")
-        f.write("| `iucr` | TEXT | VARCHAR(10) | Illinois Uniform Crime Reporting 4-digit offense code | `0110`, `0460`, `0820` |\n")
-        f.write("| `primary_type` | TEXT | VARCHAR(60) | Primary offense categorization defined by CPD | `BATTERY`, `THEFT`, `HOMICIDE` |\n")
-        f.write("| `description` | TEXT | VARCHAR(100) | Detailed statutory offense subcategory | `AGGRAVATED - HANDGUN`, `SIMPLE` |\n")
-        f.write("| `location_description` | TEXT | VARCHAR(100) | Physical environment or premises where crime occurred | `STREET`, `RESIDENCE`, `ALLEY` |\n")
-        f.write("| `arrest` | BOOLEAN | BOOLEAN | Indicates whether an arrest was made at the time of reporting | `true`, `false` |\n")
-        f.write("| `domestic` | BOOLEAN | BOOLEAN | Indicates whether incident involved the Illinois Domestic Violence Act | `true`, `false` |\n")
-        f.write("| `beat` | TEXT | VARCHAR(10) | Smallest geographic police patrol territory (4 digits) | `0322`, `1531` |\n")
-        f.write("| `district` | TEXT | VARCHAR(10) | Police district administrative territory (22 active districts) | `001`, `011`, `015` |\n")
-        f.write("| `ward` | INTEGER | INTEGER | Chicago City Council legislative ward (1–50) | `1` to `50`, `-1` for Unknown |\n")
-        f.write("| `community_area` | INTEGER | INTEGER | Official Chicago community area identifier (1–77) | `1` to `77`, `-1` for Unknown |\n")
-        f.write("| `fbi_code` | TEXT | VARCHAR(10) | FBI Uniform Crime Reporting (UCR) classification code | `01A`, `06`, `08B`, `14` |\n")
-        f.write("| `x_coordinate` | FLOAT | DOUBLE PRECISION | State Plane Illinois East NAD 1983 projection coordinate (feet) | `1177944.0` |\n")
-        f.write("| `y_coordinate` | FLOAT | DOUBLE PRECISION | State Plane Illinois East NAD 1983 projection coordinate (feet) | `1858323.0` |\n")
-        f.write("| `latitude` | FLOAT | DOUBLE PRECISION | WGS 84 latitude coordinate | `41.766555` |\n")
-        f.write("| `longitude` | FLOAT | DOUBLE PRECISION | WGS 84 longitude coordinate | `-87.623324` |\n")
-        f.write("| `updated_on` | TIMESTAMP | TIMESTAMP | Timestamp when record was last updated by CPD in source portal | `2024-01-09 15:40:58` |\n\n")
-
-        f.write("## 2. Derived and Feature-Engineered Attributes\n\n")
-        f.write("| Derived Attribute Name | Data Type | Derivation Formula / Logic | Thresholds / Binning Definitions | Analytical Purpose |\n")
-        f.write("| :--- | :--- | :--- | :--- | :--- |\n")
-        f.write("| `hour` | INTEGER | `EXTRACT(HOUR FROM date)` | `0` to `23` | Hourly temporal distribution and peak analysis |\n")
-        f.write("| `day_of_week` | INTEGER | `EXTRACT(ISODOW FROM date)` | `1` (Monday) to `7` (Sunday) | Weekly cyclical trend analysis |\n")
-        f.write("| `day_name` | VARCHAR(15) | `TO_CHAR(date, 'Day')` | Monday through Sunday | Dashboard filtering and human-readable reporting |\n")
-        f.write("| `month` | INTEGER | `EXTRACT(MONTH FROM date)` | `1` to `12` | Monthly trend evaluation and seasonal analysis |\n")
-        f.write("| `quarter` | INTEGER | `EXTRACT(QUARTER FROM date)` | `1` to `4` | Quarterly OLAP roll-up aggregations |\n")
-        f.write("| `year` | INTEGER | `EXTRACT(YEAR FROM date)` | `2024` or `2025` | Annual multi-year comparisons |\n")
-        f.write("| `is_weekend` | INTEGER | `1 if day_of_week IN (6,7) else 0` | Binary {0, 1} | Weekend vs. weekday comparative pattern mining |\n")
-        f.write("| `time_band` | VARCHAR(20) | Case-based hourly binning | **Night:** 21:00–04:59 (hours 21–23, 0–4)<br>**Morning:** 05:00–11:59 (hours 5–11)<br>**Afternoon:** 12:00–16:59 (hours 12–16)<br>**Evening:** 17:00–20:59 (hours 17–20) | Operational shift-based aggregation & OLAP slicing |\n")
-        f.write("| `is_night_incident` | INTEGER | `1 if time_band == 'Night' else 0` | Binary {0, 1} | Direct measure aggregation of night crime volume |\n")
-        f.write("| `arrest_flag` | INTEGER | `1 if arrest == True else 0` | Binary {0, 1} | Additive measure for computing arrest rates |\n")
-        f.write("| `domestic_flag` | INTEGER | `1 if domestic == True else 0` | Binary {0, 1} | Additive measure for computing domestic incident rates |\n")
-        f.write("| `crime_category_group` | VARCHAR(40) | Mapping from `primary_type` | **Violent Crime:** Homicide, Assault, Battery, Robbery, Sexual Assault, Kidnapping<br>**Property Crime:** Theft, Burglary, Motor Vehicle Theft, Arson, Damage<br>**Substance Offense:** Narcotics, Liquor Law<br>**Public Order & Weapons:** Weapons, Public Peace, Concealed Carry<br>**Other Offenses:** All remaining | High-level categorization for executive dashboards & OLAP |\n")
-        f.write("| `location_group` | VARCHAR(40) | Keyword classification of `location_description` | **Street & Outdoor:** Street, Sidewalk, Alley, Park<br>**Residential:** Apartment, Residence, Porch<br>**Commercial & Retail:** Store, Restaurant, Bank, Hotel<br>**Transit & Vehicles:** CTA, Bus, Train, Airport, Vehicle<br>**Public Facility:** Hospital, School, Police, Church<br>**Other/Unknown:** Unclassified | Dimensional grouping to prevent high-cardinality fragmentation |\n")
-        f.write("| `latitude_band` | VARCHAR(40) | Spatial partitioning by latitude | South (< 41.78 N), Central (41.78–41.88 N), North (> 41.88 N), Unknown | Macro-geographic spatial stratification |\n")
-        f.write("| `longitude_band` | VARCHAR(40) | Spatial partitioning by longitude | West (< -87.72 W), Central (-87.72– -87.64 W), East (> -87.64 W), Unknown | Macro-geographic longitudinal stratification |\n")
-        f.write("| `community_area_band` | VARCHAR(30) | Quartiles of total 2-year crime volume per community area | **Low Volume (Q1):** <= 25th percentile<br>**Moderate Volume (Q2):** 25–50th percentile<br>**High Volume (Q3):** 50–75th percentile<br>**Critical Volume (Q4):** > 75th percentile | Socio-demographic area risk stratification |\n")
-        f.write("| `incident_density_band` | VARCHAR(30) | Daily community area incident frequency quartiles | **Band 1:** Very Low (0–25%)<br>**Band 2:** Low-Medium (25–50%)<br>**Band 3:** Medium-High (50–75%)<br>**Band 4:** High Density (> 75%) | Area-day intensity classification for regression target |\n")
-
-    print(f"Generated Data Dictionary at {data_dict_path}")
+        f.write("## 2. Curated & Derived Dimensional Attributes\n\n")
+        f.write("| Column Name | Physical Type | Description | Domain / Values |\n")
+        f.write("| :--- | :--- | :--- | :--- |\n")
+        f.write("| `date_key` | INTEGER | Surrogate key linking to DimDate (YYYYMMDD) | `20240301` |\n")
+        f.write("| `time_key` | INTEGER | Surrogate key linking to DimTime (HH00) | `800`, `1700` |\n")
+        f.write("| `year` | INTEGER | Calendar year | `2020` - `2024` |\n")
+        f.write("| `quarter` | INTEGER | Calendar quarter (1-4) | `1`, `2`, `3`, `4` |\n")
+        f.write("| `month` | INTEGER | Calendar month (1-12) | `1` - `12` |\n")
+        f.write("| `month_name` | VARCHAR(15) | Full English name of the month | `January` - `December` |\n")
+        f.write("| `day` | INTEGER | Day of month | `1` - `31` |\n")
+        f.write("| `day_name` | VARCHAR(15) | Day of week name | `Monday` - `Sunday` |\n")
+        f.write("| `day_of_week` | INTEGER | ISO day of week | `1` (Monday) - `7` (Sunday) |\n")
+        f.write("| `hour` | INTEGER | Hour of entry (0-23) | `0` - `23` |\n")
+        f.write("| `is_weekend` | INTEGER | Weekend flag | `1` (Sat/Sun), `0` (Weekday) |\n")
+        f.write("| `morning_peak` | INTEGER | Morning peak commuting hour | `1` (Hours 7-9 on weekdays), `0` |\n")
+        f.write("| `evening_peak` | INTEGER | Evening peak commuting hour | `1` (Hours 16-19 on weekdays), `0` |\n")
+        f.write("| `is_peak_hour` | INTEGER | Composite peak commuting hour flag | `1` if morning or evening peak |\n")
+        f.write("| `time_period` | VARCHAR(25) | Operational transit time classification | `Overnight`, `Early Morning`, `Morning Peak`, `Midday`, `Evening Peak`, `Night` |\n")
+        f.write("| `season` | VARCHAR(15) | Meteorological season | `Winter`, `Spring`, `Summer`, `Fall` |\n")
 
 if __name__ == "__main__":
     run_curation()

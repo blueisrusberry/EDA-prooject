@@ -1,4 +1,4 @@
-# Chicago Crime Incident and Public Safety Analytics Data Warehouse
+# NYC Transit Intelligence & MTA Subway Ridership Data Warehouse
 # Core Dependencies
 pandas>=2.2.0
 numpy>=1.26.0
@@ -16,3 +16,6 @@ jupyter>=1.0.0
 ipykernel>=6.29.0
 tqdm>=4.66.0
 python-dotenv>=1.0.0
+duckdb>=1.0.0
+pyarrow>=15.0.0
+streamlit>=1.30.0
