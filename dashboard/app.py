@@ -720,12 +720,34 @@ elif selected_page == "6. Demand Forecasting":
             st.info("Run `python etl/run_ml_models.py` to generate feature importance plots.")
 
     st.markdown("---")
-    st.markdown("### 🧩 Station Complex Clusters (K-Means Segmentation)")
-    img_path3 = os.path.join(FIGURES_DIR, "fig12_station_clusters.png")
-    if os.path.exists(img_path3):
-        st.image(img_path3, caption="K-Means Clustering of 428 Subway Station Complexes", use_container_width=True)
-    else:
-        st.info("Run `python etl/run_ml_models.py` to generate station cluster plots.")
+    col_c1, col_c2 = st.columns(2)
+    with col_c1:
+        st.markdown("### 🧩 Station Complex Clusters (K-Means)")
+        img_path3 = os.path.join(FIGURES_DIR, "fig12_station_clusters.png")
+        if os.path.exists(img_path3):
+            st.image(img_path3, caption="K-Means Clustering of 428 Subway Station Complexes", use_container_width=True)
+        else:
+            st.info("Run `python etl/run_ml_models.py` to generate station cluster plots.")
+    with col_c2:
+        st.markdown("### 🌳 Decision Tree Archetype Classification")
+        img_path4 = os.path.join(FIGURES_DIR, "fig14_decision_tree_structure.png")
+        if os.path.exists(img_path4):
+            st.image(img_path4, caption="Decision Tree Rules for Station Archetype Classification", use_container_width=True)
+        else:
+            st.info("Run `python etl/run_ml_models.py` to generate decision tree plot.")
+
+    st.markdown("---")
+    st.markdown("### 🛒 Fare & Payment Association Rules (Apriori Market Basket Analysis)")
+    col_a1, col_a2 = st.columns([7, 5])
+    with col_a1:
+        if not assoc_rules.empty:
+            st.dataframe(assoc_rules.head(10), use_container_width=True)
+        else:
+            st.info("Run `python etl/run_ml_models.py` to populate association rules.")
+    with col_a2:
+        img_assoc = os.path.join(FIGURES_DIR, "fig11_association_rules_scatter.png")
+        if os.path.exists(img_assoc):
+            st.image(img_assoc, caption="Discovered Apriori Rules (Support vs Confidence vs Lift)", use_container_width=True)
 
 # =============================================================================
 # PAGE 7: DATA EXPLORER

@@ -32,6 +32,7 @@ import seaborn as sns
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
 from sklearn.cluster import KMeans
+from sklearn.tree import DecisionTreeClassifier, plot_tree
 from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error, r2_score
 
@@ -240,6 +241,25 @@ def run_ml_pipeline():
     plt.legend(title="Station Archetype", bbox_to_anchor=(1.02, 1), loc="upper left")
     plt.tight_layout()
     plt.savefig(os.path.join(figures_dir, "fig12_station_clusters.png"), dpi=200)
+    plt.close()
+
+    # Train Decision Tree Classifier to extract interpretable station classification rules
+    print("Training Decision Tree Classifier for station archetype rules...")
+    dt_clf = DecisionTreeClassifier(max_depth=3, random_state=42)
+    dt_clf.fit(st_agg[cluster_features], st_agg["Cluster"])
+    
+    plt.figure(figsize=(14, 7))
+    plot_tree(
+        dt_clf,
+        feature_names=cluster_features,
+        class_names=[label_map[i][:15] for i in sorted(label_map.keys())],
+        filled=True,
+        rounded=True,
+        fontsize=9
+    )
+    plt.title("Decision Tree Rules for Subway Station Archetype Classification", fontsize=13, fontweight="bold")
+    plt.tight_layout()
+    plt.savefig(os.path.join(figures_dir, "fig14_decision_tree_structure.png"), dpi=200)
     plt.close()
 
     # =========================================================================
